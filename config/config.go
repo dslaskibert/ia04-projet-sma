@@ -21,11 +21,15 @@ type Config struct {
 }
 
 type MapConfig struct {
-	Type             string   `yaml:"type"` // "grid" pour l'instant, "compiegne" plus tard
-	Width            int      `yaml:"width"`
-	Height           int      `yaml:"height"`
-	NodeSpacingM     float64  `yaml:"node_spacing_m"`    // distance entre deux noeuds voisins, en mètres
-	StationPositions [][2]int `yaml:"station_positions"` // positions [x, y] des stations sur la grille
+	Type string `yaml:"type"` // "grid" ou "compiegne"
+	// Champs pour "grid"
+	Width            int      `yaml:"width,omitempty"`
+	Height           int      `yaml:"height,omitempty"`
+	NodeSpacingM     float64  `yaml:"node_spacing_m,omitempty"`
+	StationPositions [][2]int `yaml:"station_positions,omitempty"`
+	// Champs pour "compiegne"
+	DataPath       string       `yaml:"data_path,omitempty"`        // chemin vers compiegne.json
+	StationLatLons [][2]float64 `yaml:"station_lat_lons,omitempty"` // positions GPS des stations
 }
 
 type CarsConfig struct {
@@ -87,22 +91,33 @@ func (c *Config) validate() error {
 	if c.MaxTicks <= 0 {
 		return fmt.Errorf("max_ticks doit être > 0, reçu %d", c.MaxTicks)
 	}
-	if c.Map.Type != "grid" {
-		return fmt.Errorf("map.type doit être 'grid' (seul supporté pour l'instant), reçu %q", c.Map.Type)
-	}
-	if c.Map.Width <= 0 || c.Map.Height <= 0 {
-		return fmt.Errorf("map.width et map.height doivent être > 0, reçu %dx%d", c.Map.Width, c.Map.Height)
-	}
-	if c.Map.NodeSpacingM <= 0 {
-		return fmt.Errorf("map.node_spacing_m doit être > 0, reçu %f", c.Map.NodeSpacingM)
-	}
-	for i, pos := range c.Map.StationPositions {
-		x, y := pos[0], pos[1]
-		if x < 0 || x >= c.Map.Width || y < 0 || y >= c.Map.Height {
-			return fmt.Errorf("map.station_positions[%d] = [%d, %d] hors de la grille %dx%d",
-				i, x, y, c.Map.Width, c.Map.Height)
+
+	switch c.Map.Type {
+	case "grid":
+		if c.Map.Width <= 0 || c.Map.Height <= 0 {
+			return fmt.Errorf("map.width et map.height doivent être > 0 pour type=grid, reçu %dx%d", c.Map.Width, c.Map.Height)
 		}
+		if c.Map.NodeSpacingM <= 0 {
+			return fmt.Errorf("map.node_spacing_m doit être > 0 pour type=grid, reçu %f", c.Map.NodeSpacingM)
+		}
+		for i, pos := range c.Map.StationPositions {
+			x, y := pos[0], pos[1]
+			if x < 0 || x >= c.Map.Width || y < 0 || y >= c.Map.Height {
+				return fmt.Errorf("map.station_positions[%d] = [%d, %d] hors de la grille %dx%d",
+					i, x, y, c.Map.Width, c.Map.Height)
+			}
+		}
+	case "compiegne":
+		if c.Map.DataPath == "" {
+			return fmt.Errorf("map.data_path est requis pour type=compiegne")
+		}
+		if len(c.Map.StationLatLons) == 0 {
+			return fmt.Errorf("map.station_lat_lons doit contenir au moins une station pour type=compiegne")
+		}
+	default:
+		return fmt.Errorf("map.type doit être 'grid' ou 'compiegne', reçu %q", c.Map.Type)
 	}
+
 	if c.Cars.Count < 0 {
 		return fmt.Errorf("cars.count doit être >= 0, reçu %d", c.Cars.Count)
 	}

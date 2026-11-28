@@ -10,6 +10,8 @@ import (
 	"github.com/dslaskibert/ia04-projet-sma/agent/car"
 	"github.com/dslaskibert/ia04-projet-sma/agent/station"
 	"github.com/dslaskibert/ia04-projet-sma/config"
+	"github.com/dslaskibert/ia04-projet-sma/environment"
+	"github.com/dslaskibert/ia04-projet-sma/environment/compiegne"
 	"github.com/dslaskibert/ia04-projet-sma/environment/gridmap"
 	"github.com/dslaskibert/ia04-projet-sma/simulation"
 	"github.com/dslaskibert/ia04-projet-sma/types"
@@ -17,7 +19,7 @@ import (
 
 func main() {
 	// Chargement de la config
-	cfg, err := config.Load("configs/minimal.yaml")
+	cfg, err := config.Load("configs/compiegne.yaml")
 	if err != nil {
 		log.Fatalf("Chargement config: %v", err)
 	}
@@ -26,14 +28,28 @@ func main() {
 	// RNG principal seedé (reproductibilité)
 	rng := rand.New(rand.NewSource(cfg.Seed))
 
-	// Carte
-	carte := gridmap.NewGridMap(
-		cfg.Map.Width,
-		cfg.Map.Height,
-		cfg.Map.NodeSpacingM,
-		cfg.Map.StationPositions,
-	)
-	carte.Print()
+	// Carte (choix selon la config)
+	var carte environment.Map
+	switch cfg.Map.Type {
+	case "grid":
+		carte = gridmap.NewGridMap(
+			cfg.Map.Width,
+			cfg.Map.Height,
+			cfg.Map.NodeSpacingM,
+			cfg.Map.StationPositions,
+		)
+		carte.(*gridmap.GridMap).Print()
+	case "compiegne":
+		cm, err := compiegne.NewCompiegneMap(cfg.Map.DataPath, cfg.Map.StationLatLons)
+		if err != nil {
+			log.Fatalf("Chargement carte Compiègne: %v", err)
+		}
+		carte = cm
+		fmt.Printf("Carte Compiègne chargée : %d noeuds, %d arêtes, %d stations\n",
+			carte.NodeCount(), len(carte.AllEdges()), len(carte.Stations()))
+	default:
+		log.Fatalf("Type de carte inconnu: %s", cfg.Map.Type)
+	}
 
 	// Simulation
 	simu := simulation.NewSimu()
