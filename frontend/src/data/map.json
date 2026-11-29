@@ -1,36 +1,28 @@
 {
-  "version": "demo-v1",
+  "version": "grid-3x3-v1",
   "nodes": [
-    {
-      "id": "node-01",
-      "x": 0,
-      "y": 0
-    },
-    {
-      "id": "node-02",
-      "x": 1,
-      "y": 0
-    },
-    {
-      "id": "node-03",
-      "x": 2,
-      "y": 1
-    }
+    { "id": "node-01", "x": 0, "y": 0 },
+    { "id": "node-02", "x": 1, "y": 0 },
+    { "id": "node-03", "x": 2, "y": 0 },
+    { "id": "node-04", "x": 0, "y": 1 },
+    { "id": "node-05", "x": 1, "y": 1 },
+    { "id": "node-06", "x": 2, "y": 1 },
+    { "id": "node-07", "x": 0, "y": 2 },
+    { "id": "node-08", "x": 1, "y": 2 },
+    { "id": "node-09", "x": 2, "y": 2 }
   ],
   "edges": [
-    {
-      "id": "edge-01",
-      "fromNodeId": "node-01",
-      "toNodeId": "node-02",
-      "lengthKm": 1.2,
-      "directed": false
-    },
-    {
-      "id": "edge-02",
-      "fromNodeId": "node-02",
-      "toNodeId": "node-03",
-      "lengthKm": 1.5,
-      "directed": false
-    }
+    { "id": "edge-01", "fromNodeId": "node-01", "toNodeId": "node-02", "lengthKm": 1.2, "directed": false },
+    { "id": "edge-02", "fromNodeId": "node-02", "toNodeId": "node-03", "lengthKm": 1.2, "directed": false },
+    { "id": "edge-03", "fromNodeId": "node-04", "toNodeId": "node-05", "lengthKm": 1.2, "directed": false },
+    { "id": "edge-04", "fromNodeId": "node-05", "toNodeId": "node-06", "lengthKm": 1.2, "directed": false },
+    { "id": "edge-05", "fromNodeId": "node-07", "toNodeId": "node-08", "lengthKm": 1.2, "directed": false },
+    { "id": "edge-06", "fromNodeId": "node-08", "toNodeId": "node-09", "lengthKm": 1.2, "directed": false },
+    { "id": "edge-07", "fromNodeId": "node-01", "toNodeId": "node-04", "lengthKm": 1.0, "directed": false },
+    { "id": "edge-08", "fromNodeId": "node-02", "toNodeId": "node-05", "lengthKm": 1.0, "directed": false },
+    { "id": "edge-09", "fromNodeId": "node-03", "toNodeId": "node-06", "lengthKm": 1.0, "directed": false },
+    { "id": "edge-10", "fromNodeId": "node-04", "toNodeId": "node-07", "lengthKm": 1.0, "directed": false },
+    { "id": "edge-11", "fromNodeId": "node-05", "toNodeId": "node-08", "lengthKm": 1.0, "directed": false },
+    { "id": "edge-12", "fromNodeId": "node-06", "toNodeId": "node-09", "lengthKm": 1.0, "directed": false }
   ]
 }
