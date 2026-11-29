@@ -6,6 +6,7 @@ import mapData from './data/map.json'
 import SimulationMetrics from './components/SimulationMetrics.jsx'
 import SimulationMap from './components/SimulationMap.jsx'
 import CarTable from './components/CarTable.jsx'
+import StationTable from './components/StationTable.jsx'
 
 // Traduction des statuts globaux de la simulation
 const STATUTS_SIMULATION = {
@@ -99,6 +100,9 @@ export default function App() {
 
       {/* Tableau des véhicules */}
       <CarTable cars={cars} />
+
+      {/* Tableau des stations */}
+      <StationTable stations={stations} />
     </main>
   )
 }
