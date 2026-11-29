@@ -4,6 +4,7 @@ import mapData from './data/map.json'
 
 // Importation des composants de visualisation
 import SimulationMetrics from './components/SimulationMetrics.jsx'
+import SimulationMap from './components/SimulationMap.jsx'
 
 // Traduction des statuts globaux de la simulation
 const STATUTS_SIMULATION = {
@@ -86,6 +87,14 @@ export default function App() {
 
       {/* Indicateurs globaux */}
       <SimulationMetrics metrics={metrics} cars={cars} stations={stations} />
+
+      {/* Représentation statique du graphe */}
+      <SimulationMap
+        mapData={mapData}
+        cars={cars}
+        stations={stations}
+        carteIncompatible={carteIncompatible}
+      />
     </main>
   )
 }
