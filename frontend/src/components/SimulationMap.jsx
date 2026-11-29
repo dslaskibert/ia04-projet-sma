@@ -148,7 +148,7 @@ export default function SimulationMap({
                   strokeWidth="2"
                 >
                   <title>
-                    {edge.id} ({edge.fromNodeId} → {edge.toNodeId} · {edge.lengthKm} km)
+                    {`${edge.id} (${edge.fromNodeId} → ${edge.toNodeId} · ${edge.lengthKm} km)`}
                   </title>
                 </line>
               )
@@ -169,9 +169,7 @@ export default function SimulationMap({
                     stroke="#334155"
                     strokeWidth="2"
                   >
-                    <title>
-                      {node.id} ({node.x}, {node.y})
-                    </title>
+                    <title>{`${node.id} (${node.x}, ${node.y})`}</title>
                   </circle>
                   <text
                     x={p.svgX}
@@ -207,7 +205,7 @@ export default function SimulationMap({
                       strokeWidth="1.5"
                     >
                       <title>
-                        Station {station.id} sur {station.nodeId} ({station.status})
+                        {`Station ${station.id} sur ${station.nodeId} (${station.status})`}
                       </title>
                     </polygon>
                     <text
@@ -258,9 +256,7 @@ export default function SimulationMap({
                       stroke="#ffffff"
                       strokeWidth="1.5"
                     >
-                      <title>
-                        {car.id} — {etat.label} (nœud {nodeId})
-                      </title>
+                      <title>{`${car.id} — ${etat.label} (nœud ${nodeId})`}</title>
                     </rect>
                     <text
                       x={cx}
