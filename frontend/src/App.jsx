@@ -5,6 +5,7 @@ import mapData from './data/map.json'
 // Importation des composants de visualisation
 import SimulationMetrics from './components/SimulationMetrics.jsx'
 import SimulationMap from './components/SimulationMap.jsx'
+import CarTable from './components/CarTable.jsx'
 
 // Traduction des statuts globaux de la simulation
 const STATUTS_SIMULATION = {
@@ -95,6 +96,9 @@ export default function App() {
         stations={stations}
         carteIncompatible={carteIncompatible}
       />
+
+      {/* Tableau des véhicules */}
+      <CarTable cars={cars} />
     </main>
   )
 }
