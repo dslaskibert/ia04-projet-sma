@@ -3,25 +3,44 @@ package main
 import (
 	"context"
 	"fmt"
+	"log"
 	"math/rand"
-	"time"
 
+	"github.com/dslaskibert/ia04-projet-sma/agent"
 	"github.com/dslaskibert/ia04-projet-sma/agent/car"
 	"github.com/dslaskibert/ia04-projet-sma/agent/station"
+	"github.com/dslaskibert/ia04-projet-sma/config"
 	"github.com/dslaskibert/ia04-projet-sma/environment/gridmap"
 	"github.com/dslaskibert/ia04-projet-sma/simulation"
 	"github.com/dslaskibert/ia04-projet-sma/types"
 )
 
 func main() {
-	fmt.Println("Hello World")
+	// Chargement de la config
+	cfg, err := config.Load("configs/minimal.yaml")
+	if err != nil {
+		log.Fatalf("Chargement config: %v", err)
+	}
+	fmt.Printf("Config chargée: %+v\n", cfg)
 
-	// Créer carte
-	carte := gridmap.NewGridMap(10, 5, 100.0, [][2]int{{3, 2}, {7, 3}})
+	// RNG principal seedé (reproductibilité)
+	rng := rand.New(rand.NewSource(cfg.Seed))
+
+	// Carte
+	carte := gridmap.NewGridMap(
+		cfg.Map.Width,
+		cfg.Map.Height,
+		cfg.Map.NodeSpacingM,
+		cfg.Map.StationPositions,
+	)
 	carte.Print()
 
-	// Créer simulation
+	// Simulation
 	simu := simulation.NewSimu()
+
+	// Agent de test
+	agtTest := agent.NewAgentTest("test", types.AgentTypeTest)
+	simu.RegisterAgent(agtTest)
 
 	strategies := []car.CarStrategy{
 		car.StrategyNearest,
@@ -30,29 +49,40 @@ func main() {
 		car.StrategyCombined,
 	}
 
-	// Créer agents	
-	for i := 1; i <= 5; i++ {
-		rng := rand.New(rand.NewSource(time.Now().UnixNano() + int64(i*1000)))
+	// Voitures : chacune a son propre RNG, seedé depuis le RNG principal
+	// TODO: passer aussi cfg.Cars.BatteryThreshold à NewCar quand le champ sera ajouté
+	for i := 1; i <= cfg.Cars.Count; i++ {
 		orig, dest := carte.RandomOriginDestination(rng)
-		car := car.NewCar(types.CarID(i), orig, dest, 0.8, 20, 5, carte, rng) // testing values
-		car.SetStrategy(strategies[(i - 1) % len(strategies)])
-		car.SetRegistry(simu)
-		simu.RegisterAgent(car)
+		carRng := rand.New(rand.NewSource(rng.Int63()))
+		c := car.NewCar(
+			types.CarID(i),
+			orig, dest,
+			cfg.Cars.InitialBattery,
+			cfg.Cars.MaxBatteryKWh,
+			cfg.Cars.ConsumptionKWhPerKm,
+			carte,
+			carRng,
+		)
+		c.SetStrategy(strategies[(i-1)%len(strategies)])
+		c.SetRegistry(simu)
+		simu.RegisterAgent(c)
 	}
 
-	// Créer les stations (Judith) : une station sur chaque nœud station de la carte
+	// Stations
+	// TODO: quand la PR euros de Judith sera mergée, types.Price(cfg.Stations.PriceEurosPerKWh) sans le *100
 	for i, node := range carte.Stations() {
-		price := types.Price(30)
-		if i == 1 {
-			price = types.Price(15)
-		}
-		st := station.NewStation(types.StationID(i+1), node, 4, 50, price)
+		st := station.NewStation(
+			types.StationID(i+1),
+			node,
+			cfg.Stations.PumpsPerStation,
+			cfg.Stations.PumpPowerKW,
+			types.Price(cfg.Stations.PriceEurosPerKWh*100),
+		)
 		simu.RegisterAgent(st)
 	}
 
-	// Lancer la simulation
+	// Lancement
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	simu.Run(ctx, 50)
-
+	simu.Run(ctx, cfg.MaxTicks)
 }
