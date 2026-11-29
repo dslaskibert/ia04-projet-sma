@@ -34,6 +34,11 @@ body {
   padding: 1.1rem 1.25rem;
 }
 
+.panel-map {
+  border-color: #94a3b8;
+  padding: 1.25rem 1.4rem;
+}
+
 .panel h2 {
   margin: 0 0 0.85rem 0;
   font-size: 1.05rem;
@@ -45,7 +50,8 @@ body {
   display: flex;
   justify-content: space-between;
   align-items: baseline;
-  gap: 1rem;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
   margin-bottom: 0.85rem;
 }
 
@@ -104,6 +110,82 @@ body {
   font-size: 0.92rem;
 }
 
+/* Contrôles de lecture locale des snapshots */
+.playback-controls {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem 1rem;
+}
+
+.playback-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.btn {
+  font-family: inherit;
+  font-size: 0.88rem;
+  font-weight: 500;
+  padding: 0.45rem 0.9rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 4px;
+  background-color: #ffffff;
+  color: #0f172a;
+  cursor: pointer;
+}
+
+.btn:hover:not(:disabled) {
+  background-color: #f1f5f9;
+  border-color: #94a3b8;
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.btn-primary {
+  background-color: #1e293b;
+  border-color: #1e293b;
+  color: #ffffff;
+}
+
+.btn-primary:hover:not(:disabled) {
+  background-color: #334155;
+  border-color: #334155;
+}
+
+.speed-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.88rem;
+  color: #334155;
+}
+
+.speed-control select {
+  font-family: inherit;
+  font-size: 0.88rem;
+  padding: 0.4rem 0.6rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 4px;
+  background-color: #ffffff;
+  color: #0f172a;
+}
+
+.playback-timeline {
+  margin-top: 0.85rem;
+}
+
+.playback-timeline input[type='range'] {
+  width: 100%;
+  accent-color: #1e293b;
+  cursor: pointer;
+}
+
 /* Grille d'indicateurs globaux */
 .metrics-grid {
   display: grid;
@@ -132,35 +214,47 @@ body {
   color: #0f172a;
 }
 
-/* Carte SVG du graphe routier */
+/* Carte SVG du graphe routier (mise en avant) */
 .map-container {
   border: 1px solid #e2e8f0;
   border-radius: 4px;
   background-color: #fcfcfd;
-  padding: 0.5rem;
+  padding: 0.65rem;
 }
 
 .map-svg {
   width: 100%;
   height: auto;
-  max-height: 360px;
+  max-height: 580px;
   display: block;
 }
 
+/* Halo clair discret autour des libellés SVG pour rester lisible au-dessus des arêtes */
+.map-node-label,
+.map-station-label,
+.map-car-label {
+  paint-order: stroke;
+  stroke: #fcfcfd;
+  stroke-width: 4px;
+  stroke-linejoin: round;
+}
+
 .map-node-label {
-  font-size: 10px;
+  font-size: 11.5px;
+  font-weight: 500;
   fill: #475569;
 }
 
 .map-station-label {
-  font-size: 10px;
-  font-weight: 600;
+  font-size: 11.5px;
+  font-weight: 700;
   fill: #0f766e;
 }
 
 .map-car-label {
-  font-size: 10px;
-  fill: #1e293b;
+  font-size: 11px;
+  font-weight: 600;
+  fill: #0f172a;
 }
 
 .map-warning {

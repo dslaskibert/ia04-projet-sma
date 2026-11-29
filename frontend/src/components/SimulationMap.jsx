@@ -21,7 +21,7 @@ export default function SimulationMap({
   // Blocage explicite si la version de la carte ne correspond pas au snapshot
   if (carteIncompatible) {
     return (
-      <section className="panel">
+      <section className="panel panel-map">
         <h2>Carte du réseau</h2>
         <p className="empty-message">
           Affichage désactivé : la carte chargée est incompatible avec la version attendue par le
@@ -36,18 +36,19 @@ export default function SimulationMap({
 
   if (nodes.length === 0) {
     return (
-      <section className="panel">
+      <section className="panel panel-map">
         <h2>Carte du réseau</h2>
         <p className="empty-message">Aucun nœud défini dans la carte.</p>
       </section>
     )
   }
 
-  // Projection des coordonnées abstraites de la carte dans le repère SVG
-  const largeurSvg = 700
-  const hauteurSvg = 340
-  const margeX = 85
-  const margeY = 65
+  // Projection dynamique des coordonnées du JSON dans un repère SVG spacieux
+  const largeurSvg = 920
+  const hauteurSvg = 600
+  const margeX = 115
+  const margeHaut = 72
+  const margeBas = 105
 
   const valeursX = nodes.map((node) => node.x)
   const valeursY = nodes.map((node) => node.y)
@@ -68,7 +69,7 @@ export default function SimulationMap({
     const py =
       etendueY === 0
         ? hauteurSvg / 2
-        : margeY + ((y - minY) / etendueY) * (hauteurSvg - 2 * margeY)
+        : margeHaut + ((y - minY) / etendueY) * (hauteurSvg - margeHaut - margeBas)
     return { x: px, y: py }
   }
 
@@ -97,7 +98,7 @@ export default function SimulationMap({
     stationsParNoeud[station.nodeId].push(station)
   }
 
-  // Regroupement des véhicules par nœud pour les décaler lorsqu'ils partagent le même nœud
+  // Regroupement des véhicules par nœud pour éviter qu'ils ne se superposent
   const voituresParNoeud = {}
   let voituresIgnorees = 0
   for (const car of cars) {
@@ -113,11 +114,12 @@ export default function SimulationMap({
   }
 
   return (
-    <section className="panel">
+    <section className="panel panel-map">
       <div className="panel-header">
         <h2>Carte du réseau</h2>
         <span className="panel-meta">
-          {nodes.length} nœuds · {edges.length} arêtes
+          {nodes.length} nœuds · {edges.length} arêtes · {stations.length} stations · {cars.length}{' '}
+          véhicules
         </span>
       </div>
 
@@ -144,8 +146,8 @@ export default function SimulationMap({
                   y1={depart.svgY}
                   x2={arrivee.svgX}
                   y2={arrivee.svgY}
-                  stroke="#94a3b8"
-                  strokeWidth="2"
+                  stroke="#cbd5e1"
+                  strokeWidth="2.5"
                 >
                   <title>
                     {`${edge.id} (${edge.fromNodeId} → ${edge.toNodeId} · ${edge.lengthKm} km)`}
@@ -155,7 +157,7 @@ export default function SimulationMap({
             })}
           </g>
 
-          {/* Représentation des nœuds (petits cercles) */}
+          {/* Représentation des nœuds (cercles avec identifiant) */}
           <g>
             {nodes.map((node) => {
               const p = noeudsParId[node.id]
@@ -164,16 +166,16 @@ export default function SimulationMap({
                   <circle
                     cx={p.svgX}
                     cy={p.svgY}
-                    r="5"
+                    r="7"
                     fill="#ffffff"
                     stroke="#334155"
-                    strokeWidth="2"
+                    strokeWidth="2.5"
                   >
                     <title>{`${node.id} (${node.x}, ${node.y})`}</title>
                   </circle>
                   <text
                     x={p.svgX}
-                    y={p.svgY + 16}
+                    y={p.svgY + 20}
                     textAnchor="middle"
                     className="map-node-label"
                   >
@@ -190,10 +192,10 @@ export default function SimulationMap({
               const noeud = noeudsParId[nodeId]
               return listeStations.map((station, index) => {
                 // Décalage horizontal simple si plusieurs stations occupent le même nœud
-                const decalageX = (index - (listeStations.length - 1) / 2) * 44
+                const decalageX = (index - (listeStations.length - 1) / 2) * 64
                 const cx = noeud.svgX + decalageX
-                const cy = noeud.svgY - 18
-                const taille = 7
+                const cy = noeud.svgY - 24
+                const taille = 9
                 const points = `${cx},${cy - taille} ${cx + taille},${cy} ${cx},${cy + taille} ${cx - taille},${cy}`
 
                 return (
@@ -210,7 +212,7 @@ export default function SimulationMap({
                     </polygon>
                     <text
                       x={cx}
-                      y={cy - 12}
+                      y={cy - 15}
                       textAnchor="middle"
                       className="map-station-label"
                     >
@@ -222,7 +224,7 @@ export default function SimulationMap({
             })}
           </g>
 
-          {/* Positionnement des véhicules (petits carrés colorés, décalés si plusieurs sur un même nœud) */}
+          {/* Positionnement des véhicules (carrés colorés répartis en grille locale sous le nœud) */}
           <g>
             {Object.entries(voituresParNoeud).map(([nodeId, listeVoitures]) => {
               const noeud = noeudsParId[nodeId]
@@ -236,10 +238,10 @@ export default function SimulationMap({
                   listeVoitures.length - ligne * maxParLigne,
                 )
 
-                // Centrage de chaque ligne de véhicules sous le libellé du nœud
-                const decalageX = (colonne - (nbSurLigne - 1) / 2) * 38
+                // Centrage de chaque ligne de véhicules pour éviter les chevauchements
+                const decalageX = (colonne - (nbSurLigne - 1) / 2) * 50
                 const cx = noeud.svgX + decalageX
-                const cy = noeud.svgY + 32 + ligne * 26
+                const cy = noeud.svgY + 38 + ligne * 32
                 const etat = ETATS_VOITURE[car.status] || {
                   label: car.status || 'Inconnu',
                   color: '#64748b',
@@ -248,10 +250,10 @@ export default function SimulationMap({
                 return (
                   <g key={car.id}>
                     <rect
-                      x={cx - 6}
-                      y={cy - 6}
-                      width="12"
-                      height="12"
+                      x={cx - 6.5}
+                      y={cy - 6.5}
+                      width="13"
+                      height="13"
                       fill={etat.color}
                       stroke="#ffffff"
                       strokeWidth="1.5"
@@ -260,7 +262,7 @@ export default function SimulationMap({
                     </rect>
                     <text
                       x={cx}
-                      y={cy + 16}
+                      y={cy + 17}
                       textAnchor="middle"
                       className="map-car-label"
                     >
