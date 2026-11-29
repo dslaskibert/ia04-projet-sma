@@ -1,0 +1,36 @@
+{
+  "version": "demo-v1",
+  "nodes": [
+    {
+      "id": "node-01",
+      "x": 0,
+      "y": 0
+    },
+    {
+      "id": "node-02",
+      "x": 1,
+      "y": 0
+    },
+    {
+      "id": "node-03",
+      "x": 2,
+      "y": 1
+    }
+  ],
+  "edges": [
+    {
+      "id": "edge-01",
+      "fromNodeId": "node-01",
+      "toNodeId": "node-02",
+      "lengthKm": 1.2,
+      "directed": false
+    },
+    {
+      "id": "edge-02",
+      "fromNodeId": "node-02",
+      "toNodeId": "node-03",
+      "lengthKm": 1.5,
+      "directed": false
+    }
+  ]
+}

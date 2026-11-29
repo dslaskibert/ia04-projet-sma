@@ -1,0 +1,146 @@
+{
+  "simulation": {
+    "id": "sim-001",
+    "tick": 42,
+    "status": "running",
+    "mapVersion": "demo-v1"
+  },
+  "cars": [
+    {
+      "id": "car-01",
+      "position": {
+        "nodeId": "node-02",
+        "edgeId": "",
+        "edgeProgress": 0
+      },
+      "originNodeId": "node-01",
+      "destinationNodeId": "node-03",
+      "route": [
+        "node-02",
+        "node-03"
+      ],
+      "batteryKWh": 18,
+      "batteryCapacityKWh": 60,
+      "status": "charging",
+      "targetStationId": "station-01",
+      "currentStationId": "station-01",
+      "strategy": "nearest",
+      "travelTimeMin": 12,
+      "waitingTimeMin": 4,
+      "chargingTimeMin": 2,
+      "distanceKm": 1.2,
+      "stationChanges": 0
+    },
+    {
+      "id": "car-02",
+      "position": {
+        "nodeId": "node-02",
+        "edgeId": "",
+        "edgeProgress": 0
+      },
+      "originNodeId": "node-01",
+      "destinationNodeId": "node-03",
+      "route": [
+        "node-02",
+        "node-03"
+      ],
+      "batteryKWh": 12,
+      "batteryCapacityKWh": 60,
+      "status": "queued",
+      "targetStationId": "station-01",
+      "currentStationId": "station-01",
+      "strategy": "nearest",
+      "travelTimeMin": 13,
+      "waitingTimeMin": 3,
+      "chargingTimeMin": 0,
+      "distanceKm": 1.2,
+      "stationChanges": 0
+    },
+    {
+      "id": "car-03",
+      "position": {
+        "nodeId": "node-01",
+        "edgeId": "",
+        "edgeProgress": 0
+      },
+      "originNodeId": "node-01",
+      "destinationNodeId": "node-03",
+      "route": [
+        "node-01",
+        "node-02",
+        "node-03"
+      ],
+      "batteryKWh": 24,
+      "batteryCapacityKWh": 60,
+      "status": "to_station",
+      "targetStationId": "station-01",
+      "currentStationId": "",
+      "strategy": "nearest",
+      "travelTimeMin": 0,
+      "waitingTimeMin": 0,
+      "chargingTimeMin": 0,
+      "distanceKm": 0,
+      "stationChanges": 0
+    }
+  ],
+  "stations": [
+    {
+      "id": "station-01",
+      "nodeId": "node-02",
+      "status": "operational",
+      "pricePerKWh": 0.35,
+      "queueCarIds": [
+        "car-02"
+      ],
+      "pumps": [
+        {
+          "id": "p1",
+          "status": "occupied",
+          "carId": "car-01",
+          "powerKW": 50
+        }
+      ],
+      "servedCars": 0,
+      "revenue": 0.5833333333,
+      "energySoldKWh": 1.6666666667,
+      "totalWaitingMin": 4,
+      "completedWaits": 1
+    },
+    {
+      "id": "station-02",
+      "nodeId": "node-03",
+      "status": "operational",
+      "pricePerKWh": 0.4,
+      "queueCarIds": [],
+      "pumps": [
+        {
+          "id": "p1",
+          "status": "available",
+          "carId": "",
+          "powerKW": 50
+        }
+      ],
+      "servedCars": 0,
+      "revenue": 0.0,
+      "energySoldKWh": 0.0,
+      "totalWaitingMin": 0,
+      "completedWaits": 0
+    }
+  ],
+  "metrics": {
+    "totalCarsCreated": 3,
+    "activeCars": 3,
+    "arrivedCars": 0,
+    "strandedCars": 0,
+    "movingCars": 1,
+    "queuedCars": 1,
+    "chargingCars": 1,
+    "averageTravelTimeMin": 0,
+    "averageWaitingTimeMin": 4,
+    "occupationRate": 0.5,
+    "totalEnergyConsumedKWh": 3.6,
+    "totalRevenue": 0.5833333333,
+    "totalStationChanges": 0
+  },
+  "events": []
+}
