@@ -35,3 +35,5 @@ dist/
 # Editor/IDE
 # .idea/
 # .vscode/
+
+SIMULATION_SNAPSHOT_CONTRACT.md
