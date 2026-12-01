@@ -78,6 +78,19 @@ func main() {
 			cfg.Stations.PumpPowerKW,
 			types.Price(cfg.Stations.PriceEurosPerKWh),
 		)
+		// modèle de prix : fixed, congestion (péage de Naor) ou tatonnement (Walras)
+		p := cfg.Stations.Pricing
+		st.SetPricing(station.PricingParams{
+			Policy:          station.PricingPolicy(p.Policy),
+			ValueOfTimeHour: p.ValueOfTimeEurosPerHour,
+			AdjustSpeed:     p.AdjustSpeed,
+			TargetOccupancy: p.TargetOccupancy,
+			MinPrice:        types.Price(p.MinEurosPerKWh),
+			MaxPrice:        types.Price(p.MaxEurosPerKWh),
+		})
+		// pannes : chaque station a son propre RNG, seedé depuis le RNG principal (comme les voitures)
+		f := cfg.Stations.Failures
+		st.SetFailures(f.RatePerHour, f.RepairMinutes, rand.New(rand.NewSource(rng.Int63())))
 		simu.RegisterAgent(st)
 	}
 
