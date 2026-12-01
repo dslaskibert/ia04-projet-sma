@@ -6,7 +6,6 @@ import (
 	"github.com/dslaskibert/ia04-projet-sma/environment"
 	"github.com/dslaskibert/ia04-projet-sma/messages"
 	"github.com/dslaskibert/ia04-projet-sma/types"
-	"github.com/dslaskibert/ia04-projet-sma/agent/station"
 )
 
 
@@ -227,11 +226,11 @@ func (c *Car) perceiveStations() []StationInfoView {
 
 		if c.registry != nil {
 			if handle := c.registry.StationByID(stID); handle != nil {
-				if snapProvider, ok := handle.(interface{ Snapshot() station.StationView }); ok {
-					snap := snapProvider.Snapshot()
-					queueLen = snap.QueueLength
-					price = snap.Price
-					available = snap.FreePumps > 0 || snap.QueueLength < 10
+				if provider, ok := handle.(types.StationInfoProvider); ok {
+					info := provider.StationInfo()
+					queueLen = info.QueueLength
+					price = info.Price
+					available = info.Available
 				}
 			}
 		}

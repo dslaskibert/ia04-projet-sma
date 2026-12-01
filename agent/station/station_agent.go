@@ -9,6 +9,7 @@ import (
 )
 
 var _ agent.Agent = (*Station)(nil)
+var _ types.StationInfoProvider = (*Station)(nil)
 
 func (s *Station) Name() string {
 	return fmt.Sprintf("station-%d", s.id)
@@ -38,5 +39,17 @@ func (s *Station) Start(ctx context.Context, tickIn <-chan types.SimTime, doneOu
 				s.Name(), now, free, len(s.pumps), queued, float64(price))
 			doneOut <- struct{}{} // "j'ai fini mon tour"
 		}
+	}
+}
+func (s *Station) StationInfo() types.StationInfo {
+	snap := s.Snapshot()
+	return types.StationInfo{
+		StationID:   snap.ID,
+		NodeID:      snap.Node,
+		Price:       snap.Price,
+		QueueLength: snap.QueueLength,
+		FreePumps:   snap.FreePumps,
+		NbPumps:     snap.NbPumps,
+		Available:   snap.Status == StationOperational,
 	}
 }
