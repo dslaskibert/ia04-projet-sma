@@ -3,6 +3,7 @@ package station
 import (
 	"context"
 	"math"
+	"math/rand"
 	"testing"
 	"time"
 
@@ -393,4 +394,179 @@ func TestStart(t *testing.T) {
 		}
 	}
 	t.Errorf("la voiture n'a jamais été prévenue")
+}
+
+// Péage de congestion (Naor)
+func TestPeageCongestion(t *testing.T) {
+	s := NewStation(1, 0, 1, 50, 0.30)
+	s.SetPricing(PricingParams{Policy: PricingCongestion, ValueOfTimeHour: 6})
+
+	s.Inbox() <- arrivee(1, 30, nil)
+	s.Inbox() <- arrivee(2, 30, nil)
+	s.Inbox() <- arrivee(3, 30, nil)
+	tour(s, 1)
+	if !presque(float64(s.Snapshot().Price), 0.54) {
+		t.Errorf("prix avec 2 voitures en file = %.3f, attendu 0,54", float64(s.Snapshot().Price))
+	}
+
+	s.Inbox() <- messages.LeaveQueueMessage{CarID: 3}
+	tour(s, 2)
+	v := s.Snapshot()
+	if !presque(float64(v.Price), 0.42) {
+		t.Errorf("prix avec 1 voiture en file = %.3f, attendu 0,42", float64(v.Price))
+	}
+
+	if !presque(float64(v.Revenue), 0.70) {
+		t.Errorf("revenu = %.4f €, attendu 0,70 €", float64(v.Revenue))
+	}
+
+	s.Inbox() <- messages.LeaveQueueMessage{CarID: 2}
+	tour(s, 3)
+	if !presque(float64(s.Snapshot().Price), 0.30) {
+		t.Errorf("prix sans file = %.3f, attendu 0,30", float64(s.Snapshot().Price))
+	}
+
+	s2 := NewStation(2, 0, 1, 50, 0.30)
+	s2.SetPricing(PricingParams{Policy: PricingCongestion, ValueOfTimeHour: 6, MaxPrice: 0.50})
+	s2.Inbox() <- arrivee(1, 30, nil)
+	s2.Inbox() <- arrivee(2, 30, nil)
+	s2.Inbox() <- arrivee(3, 30, nil)
+	tour(s2, 1)
+	if !presque(float64(s2.Snapshot().Price), 0.50) {
+		t.Errorf("prix plafonné = %.3f, attendu 0,50", float64(s2.Snapshot().Price))
+	}
+}
+
+// Tâtonnement (Walras)
+func TestTatonnement(t *testing.T) {
+	s := NewStation(1, 0, 1, 50, 0.30)
+	s.SetPricing(PricingParams{Policy: PricingTatonnement, AdjustSpeed: 0.1, TargetOccupancy: 0.8,
+		MinPrice: 0.15, MaxPrice: 0.60})
+
+	tour(s, 1)
+	if !presque(float64(s.Snapshot().Price), 0.276) {
+		t.Errorf("prix après 1 tour vide = %.4f, attendu 0,276", float64(s.Snapshot().Price))
+	}
+
+	s.Inbox() <- arrivee(1, 30, nil)
+	s.Inbox() <- arrivee(2, 30, nil)
+	s.Inbox() <- arrivee(3, 30, nil)
+	tour(s, 2)
+	if !presque(float64(s.Snapshot().Price), 0.33672) {
+		t.Errorf("prix avec charge 3 = %.5f, attendu 0,33672", float64(s.Snapshot().Price))
+	}
+
+	// tant que la station reste chargée, le prix monte à chaque tour jusqu'au plafond
+	precedent := s.Snapshot().Price
+	for tick := 3; tick <= 6; tick++ {
+		tour(s, types.SimTime(tick))
+		if p := s.Snapshot().Price; p < precedent {
+			t.Errorf("tour %d : le prix baisse (%.4f -> %.4f) alors que la station est chargée", tick, float64(precedent), float64(p))
+		}
+		precedent = s.Snapshot().Price
+	}
+	if !presque(float64(s.Snapshot().Price), 0.60) {
+		t.Errorf("prix après 6 tours chargés = %.4f, attendu le plafond 0,60", float64(s.Snapshot().Price))
+	}
+
+	// tout le monde part : le prix redescend tour après tour jusqu'au minimum
+	s.Inbox() <- messages.StopChargeMessage{CarID: 1}
+	s.Inbox() <- messages.LeaveQueueMessage{CarID: 2}
+	s.Inbox() <- messages.LeaveQueueMessage{CarID: 3}
+	for tick := 7; tick <= 40; tick++ {
+		tour(s, types.SimTime(tick))
+	}
+	if !presque(float64(s.Snapshot().Price), 0.15) {
+		t.Errorf("prix après 34 tours vides = %.4f, attendu le minimum 0,15", float64(s.Snapshot().Price))
+	}
+}
+
+//	borne tombe en panne pendant une recharge voiture repasse en file et est prévenue,
+//
+// la borne est réparée au bout de 5 minutes la voiture est rebranchée et finit sa recharge
+func TestPanneEtReparation(t *testing.T) {
+	s := NewStation(1, 0, 1, 50, 0.30)
+	reply := make(chan messages.StationReply, 2)
+	s.Inbox() <- arrivee(1, 10, reply)
+	tour(s, 1)
+	reponses(reply)
+
+	s.SetFailures(60, 5, rand.New(rand.NewSource(1)))
+	tour(s, 2)
+	s.failureProb = 0
+
+	v := s.Snapshot()
+	if v.Pumps[0].Status != PumpBroken || v.QueueLength != 1 || v.Status != StationOutOfService {
+		t.Fatalf("après la panne : borne %q, file %d, station %q, attendu broken, 1 et out_of_service",
+			v.Pumps[0].Status, v.QueueLength, v.Status)
+	}
+	rep := reponses(reply)
+	if len(rep) != 1 {
+		t.Fatalf("la voiture devrait être prévenue qu'elle est remise en file, reçu %d messages", len(rep))
+	}
+	if m, ok := rep[0].(messages.QueuePositionMessage); !ok || m.Position != 1 || m.EstimatedWaitTicks != 5 {
+		t.Errorf("message = %+v, attendu position 1 et 5 tours d'attente (la réparation)", rep[0])
+	}
+
+	rebranchee, fin := 0, 0
+	for tick := 3; tick <= 30 && fin == 0; tick++ {
+		tour(s, types.SimTime(tick))
+		for _, r := range reponses(reply) {
+			switch m := r.(type) {
+			case messages.QueuePositionMessage:
+				if m.Position == 0 {
+					rebranchee = tick
+				}
+			case messages.ChargeFinishedMessage:
+				fin = tick
+				if !presque(m.EnergyGiven, 10) || !presque(float64(m.Cost), 3) {
+					t.Errorf("bilan = %+v, attendu 10 kWh et 3 €", m)
+				}
+			}
+		}
+	}
+
+	if rebranchee != 7 || fin != 18 {
+		t.Errorf("rebranchée au tour %d et finie au tour %d, attendu 7 et 18", rebranchee, fin)
+	}
+
+	if v := s.Snapshot(); v.CompletedWaits != 2 || v.TotalWaitingMin != 6 {
+		t.Errorf("attentes = %d, total = %d min, attendu 2 et 6", v.CompletedWaits, v.TotalWaitingMin)
+	}
+}
+
+func TestSnapshotPendantLeTour(t *testing.T) {
+	s := NewStation(1, 0, 2, 50, 0.30)
+	s.SetPricing(PricingParams{Policy: PricingTatonnement, AdjustSpeed: 0.02, TargetOccupancy: 0.8, MinPrice: 0.15})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	tickIn := make(chan types.SimTime)
+	doneOut := make(chan struct{})
+	go s.Start(ctx, tickIn, doneOut)
+
+	stop := make(chan struct{})
+	lecteurFini := make(chan struct{})
+	go func() {
+		defer close(lecteurFini)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				v := s.Snapshot()
+				if v.QueueLength != len(v.Queue) {
+					t.Errorf("vue incohérente : QueueLength %d, file %v", v.QueueLength, v.Queue)
+					return
+				}
+			}
+		}
+	}()
+
+	for tick := 1; tick <= 50; tick++ {
+		s.Inbox() <- arrivee(types.CarID(tick), 5, nil)
+		tickIn <- types.SimTime(tick)
+		<-doneOut
+	}
+	close(stop)
+	<-lecteurFini
 }

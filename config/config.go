@@ -8,10 +8,6 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// Config est la structure racine de la configuration de simulation.
-// Les tags `yaml:"..."` disent à la lib YAML comment mapper les clés
-// du fichier sur les champs Go (les noms Go sont en PascalCase par
-// convention, les clés YAML en snake_case).
 type Config struct {
 	Seed     int64          `yaml:"seed"`
 	MaxTicks int            `yaml:"max_ticks"`
@@ -21,10 +17,10 @@ type Config struct {
 }
 
 type MapConfig struct {
-	Type             string   `yaml:"type"` // "grid" pour l'instant, "compiegne" plus tard
+	Type             string   `yaml:"type"`
 	Width            int      `yaml:"width"`
 	Height           int      `yaml:"height"`
-	NodeSpacingM     float64  `yaml:"node_spacing_m"`    // distance entre deux noeuds voisins, en mètres
+	NodeSpacingM     float64  `yaml:"node_spacing_m"`    // distance entre deux noeuds voisins
 	StationPositions [][2]int `yaml:"station_positions"` // positions [x, y] des stations sur la grille
 }
 
@@ -40,10 +36,28 @@ type StationsConfig struct {
 	PumpsPerStation  int     `yaml:"pumps_per_station"`
 	PumpPowerKW      float64 `yaml:"pump_power_kw"`       // puissance nominale de chaque borne en kW
 	PriceEurosPerKWh float64 `yaml:"price_euros_per_kwh"` // prix facturé en euros par kWh
+
+	Pricing  PricingConfig  `yaml:"pricing"`
+	Failures FailuresConfig `yaml:"failures"`
 }
 
-// Load lit et parse un fichier YAML depuis le chemin donné.
-// Valide ensuite la cohérence des valeurs (bornes, non-zéros).
+// PricingConfig : modèle de prix des stations (voir agent/station/pricing.go)
+type PricingConfig struct {
+	Policy string `yaml:"policy"` // "fixed" ou  "congestion"  ou "tatonnement"
+
+	ValueOfTimeEurosPerHour float64 `yaml:"value_of_time_euros_per_hour"` // congestion
+	AdjustSpeed             float64 `yaml:"adjust_speed"`                 // tatonnement
+	TargetOccupancy         float64 `yaml:"target_occupancy"`             // tatonnement
+
+	MinEurosPerKWh float64 `yaml:"min_euros_per_kwh"`
+	MaxEurosPerKWh float64 `yaml:"max_euros_per_kwh"`
+}
+
+type FailuresConfig struct {
+	RatePerHour   float64 `yaml:"rate_per_hour"`  // pannes par borne et par heure, en moyenne (0 = jamais, 0.05 = une toutes les 20 h)
+	RepairMinutes int     `yaml:"repair_minutes"` // durée d'une réparation, en minutes
+}
+
 func Load(path string) (*Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -106,6 +120,44 @@ func (c *Config) validate() error {
 	}
 	if c.Stations.PriceEurosPerKWh <= 0 {
 		return fmt.Errorf("stations.price_euros_per_kwh doit être > 0, reçu %f", c.Stations.PriceEurosPerKWh)
+	}
+	if err := c.Stations.validatePricingAndFailures(); err != nil {
+		return err
+	}
+	return nil
+}
+
+// validatePricingAndFailures : vérifie les sections pricing et failures des stations
+func (s StationsConfig) validatePricingAndFailures() error {
+	p, f := s.Pricing, s.Failures
+	switch p.Policy {
+	case "", "fixed", "congestion":
+	case "tatonnement":
+		if p.AdjustSpeed <= 0 || p.AdjustSpeed > 1 {
+			return fmt.Errorf("stations.pricing.adjust_speed doit être entre 0 (exclu) et 1 pour tatonnement, reçu %f", p.AdjustSpeed)
+		}
+		if p.TargetOccupancy <= 0 || p.TargetOccupancy > 1 {
+			return fmt.Errorf("stations.pricing.target_occupancy doit être entre 0 (exclu) et 1 pour tatonnement, reçu %f", p.TargetOccupancy)
+		}
+	default:
+		return fmt.Errorf("stations.pricing.policy doit être fixed, congestion ou tatonnement, reçu %q", p.Policy)
+	}
+	if p.ValueOfTimeEurosPerHour < 0 {
+		return fmt.Errorf("stations.pricing.value_of_time_euros_per_hour doit être >= 0, reçu %f", p.ValueOfTimeEurosPerHour)
+	}
+	if p.MinEurosPerKWh < 0 || p.MinEurosPerKWh > s.PriceEurosPerKWh {
+		return fmt.Errorf("stations.pricing.min_euros_per_kwh doit être entre 0 et price_euros_per_kwh (%f), reçu %f",
+			s.PriceEurosPerKWh, p.MinEurosPerKWh)
+	}
+	if p.MaxEurosPerKWh < 0 || (p.MaxEurosPerKWh > 0 && p.MaxEurosPerKWh < s.PriceEurosPerKWh) {
+		return fmt.Errorf("stations.pricing.max_euros_per_kwh doit être 0 (pas de maximum) ou >= price_euros_per_kwh (%f), reçu %f",
+			s.PriceEurosPerKWh, p.MaxEurosPerKWh)
+	}
+	if f.RatePerHour < 0 || f.RatePerHour > 60 {
+		return fmt.Errorf("stations.failures.rate_per_hour doit être entre 0 et 60, reçu %f", f.RatePerHour)
+	}
+	if f.RatePerHour > 0 && f.RepairMinutes <= 0 {
+		return fmt.Errorf("stations.failures.repair_minutes doit être > 0 quand il y a des pannes, reçu %d", f.RepairMinutes)
 	}
 	return nil
 }

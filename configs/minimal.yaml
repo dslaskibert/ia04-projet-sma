@@ -24,3 +24,13 @@ stations:
   pumps_per_station: 4
   pump_power_kw: 50 # puissance nominale d'une borne
   price_euros_per_kwh: 0.30 # prix facturé
+  pricing:
+    policy: congestion          # fixed, congestion (péage de Naor) ou tatonnement (Walras)
+    value_of_time_euros_per_hour: 6.0 # congestion : ce que vaut une heure d'attente
+    adjust_speed: 0.02          # tatonnement : vitesse d'ajustement par minute
+    target_occupancy: 0.8       # tatonnement : occupation visée
+    min_euros_per_kwh: 0.15     # prix minimum
+    max_euros_per_kwh: 0.80     # prix maximum
+  failures:
+    rate_per_hour: 0.05  # pannes par borne et par heure (une toutes les 20 h en moyenne)
+    repair_minutes: 30   # durée d'une réparation

@@ -23,3 +23,13 @@ stations:
   pumps_per_station: 2
   pump_power_kw: 30.0
   price_euros_per_kwh: 0.40
+  pricing:
+    policy: congestion
+    value_of_time_euros_per_hour: 6.0
+    adjust_speed: 0.02
+    target_occupancy: 0.8
+    min_euros_per_kwh: 0.20
+    max_euros_per_kwh: 1.00
+  failures:
+    rate_per_hour: 0.2
+    repair_minutes: 60
