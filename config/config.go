@@ -8,6 +8,10 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// Config est la structure racine de la configuration de simulation.
+// Les tags `yaml:"..."` disent à la lib YAML comment mapper les clés
+// du fichier sur les champs Go (les noms Go sont en PascalCase par
+// convention, les clés YAML en snake_case).
 type Config struct {
 	Seed     int64          `yaml:"seed"`
 	MaxTicks int            `yaml:"max_ticks"`
@@ -17,10 +21,10 @@ type Config struct {
 }
 
 type MapConfig struct {
-	Type             string   `yaml:"type"`
+	Type             string   `yaml:"type"` // "grid" pour l'instant, "compiegne" plus tard
 	Width            int      `yaml:"width"`
 	Height           int      `yaml:"height"`
-	NodeSpacingM     float64  `yaml:"node_spacing_m"`    // distance entre deux noeuds voisins
+	NodeSpacingM     float64  `yaml:"node_spacing_m"`    // distance entre deux noeuds voisins, en mètres
 	StationPositions [][2]int `yaml:"station_positions"` // positions [x, y] des stations sur la grille
 }
 
@@ -58,6 +62,8 @@ type FailuresConfig struct {
 	RepairMinutes int     `yaml:"repair_minutes"` // durée d'une réparation, en minutes
 }
 
+// Load lit et parse un fichier YAML depuis le chemin donné.
+// Valide ensuite la cohérence des valeurs (bornes, non-zéros).
 func Load(path string) (*Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
