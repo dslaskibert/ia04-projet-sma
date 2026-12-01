@@ -26,9 +26,9 @@ func TestCar(t *testing.T) {
 	fmt.Printf("[INIT] Charging station configured at node 12 (position (2,2))\n")
 	fmt.Printf("[INIT] RandomOriginDestination called -> Origin Node: %d, Destination Node: %d\n", orig, dest)
 
-	car := NewCar(1, orig, dest, 0.8, 100.0, 0.2, gridMap, rng)
+	car := NewCar(1, orig, dest, 0.8, 100.0, 0.2, 0.25, gridMap, rng)
 	fmt.Printf("[INIT] Car created -> ID: %d, Origin: %d, Destination: %d, Battery: %.1f%%, Autonomy Range: %.1fm\n",
-		car.id, car.originNode, car.destNode, car.batteryLevel*100, car.Range())
+	car.id, car.originNode, car.destNode, car.batteryLevel*100, car.Range())
 	fmt.Println("--------------------------------------------------------------------------------")
 
 	// Subtest 1: Agent interface check
@@ -194,8 +194,7 @@ func TestCar(t *testing.T) {
 	t.Run("Step_Movement_And_Battery", func(t *testing.T) {
 		fmt.Printf("\n[SUBTEST 5: STEP MOVEMENT & BATTERY CONSUMPTION]\n")
 		// Configure a test car with known start node 0 and destination 2
-		testCar := NewCar(99, 0, 2, 1.0, 100.0, 0.2, gridMap, rng)
-
+		testCar := NewCar(99, 0, 2, 1.0, 100.0, 0.2, 0.25, gridMap, rng)
 		initialBattery := testCar.batteryLevel
 		initialNode := testCar.currentNode
 		fmt.Printf("  -> Initial State: Node=%d, Battery=%.1f%%\n", initialNode, initialBattery*100)

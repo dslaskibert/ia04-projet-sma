@@ -50,7 +50,6 @@ func main() {
 	}
 
 	// Voitures : chacune a son propre RNG, seedé depuis le RNG principal
-	// TODO: passer aussi cfg.Cars.BatteryThreshold à NewCar quand le champ sera ajouté
 	for i := 1; i <= cfg.Cars.Count; i++ {
 		orig, dest := carte.RandomOriginDestination(rng)
 		carRng := rand.New(rand.NewSource(rng.Int63()))
@@ -60,6 +59,7 @@ func main() {
 			cfg.Cars.InitialBattery,
 			cfg.Cars.MaxBatteryKWh,
 			cfg.Cars.ConsumptionKWhPerKm,
+			cfg.Cars.BatteryThreshold,
 			carte,
 			carRng,
 		)

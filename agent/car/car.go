@@ -64,6 +64,7 @@ type Car struct {
 	batteryLevel 		float64
 	maxBattery   		float64
 	consumption  		float64
+	batteryThreshold 	float64
 
 	state           	CarState
 	targetStationID 	types.StationID
@@ -117,20 +118,21 @@ func (c *Car) Snapshot() CarView {
 	}
 }
 
-func NewCar(id types.CarID, orig, dest types.NodeID, battery, maxBattery, consumption float64, envMap environment.Map, rng *rand.Rand) *Car {
+func NewCar(id types.CarID, orig, dest types.NodeID, battery, maxBattery, consumption, batteryThreshold float64, envMap environment.Map, rng *rand.Rand) *Car {
 	return &Car{
-		id:           id,
-		originNode:   orig,
-		destNode:     dest,
-		currentNode:  orig,
-		batteryLevel: battery,
-		maxBattery:   maxBattery,
-		consumption:  consumption,
-		state:        StateInRoute,
-		strategy:     StrategyNearest,
-		Map:          envMap,
-		Rng:          rng,
-		replyChan: 	  make(chan messages.StationReply, 10),
+		id:               id,
+		originNode:       orig,
+		destNode:         dest,
+		currentNode:      orig,
+		batteryLevel:     battery,
+		maxBattery:       maxBattery,
+		consumption:      consumption,
+		batteryThreshold: batteryThreshold,
+		state:            StateInRoute,
+		strategy:         StrategyNearest,
+		Map:              envMap,
+		Rng:              rng,
+		replyChan:        make(chan messages.StationReply, 10),
 	}
 }
 
@@ -276,7 +278,7 @@ func (c *Car) Decide(percept CarPerception) CarAction {
 			}
 		}
 		_, distDest, _ := c.Map.ShortestPath(c.currentNode, c.destNode)
-		if c.batteryLevel < 0.25 || distDest > c.Range() {
+		if c.batteryLevel < c.batteryThreshold || distDest > c.Range() {
 			bestStation, bestStationNode, bestPath := c.chooseStation(percept.StationInfos)
 			if c.targetStationID != 0 && c.targetStationID != bestStation {
 				c.stationChanges++
