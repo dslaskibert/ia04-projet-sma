@@ -278,7 +278,7 @@ func (c *Car) Decide(percept CarPerception) CarAction {
 			}
 		}
 		_, distDest, _ := c.Map.ShortestPath(c.currentNode, c.destNode)
-		if c.batteryLevel < c.batteryThreshold || distDest > c.Range() {
+		if c.batteryLevel < c.batteryThreshold || distDest > c.Range() && c.batteryLevel < 0.99 {
 			bestStation, bestStationNode, bestPath := c.chooseStation(percept.StationInfos)
 			if c.targetStationID != 0 && c.targetStationID != bestStation {
 				c.stationChanges++
@@ -444,8 +444,7 @@ func (c *Car) receiveReplies() {
 				}
 				c.state = StateInRoute
 				c.path = nil
-				if c.Map != nil && c.Rng != nil {
-					_, c.destNode = c.Map.RandomOriginDestination(c.Rng)
+				if c.Map != nil {
 					c.path, _, _ = c.Map.ShortestPath(c.currentNode, c.destNode)
 				}
 				c.targetStationID = 0
