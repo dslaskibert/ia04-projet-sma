@@ -53,7 +53,7 @@ func main() {
 	}
 
 	// Simulation
-	simu := simulation.NewSimu()
+	simu := simulation.NewSimu("sim-001", carte)
 
 	// Agent de test
 	agtTest := agent.NewAgentTest("test", types.AgentTypeTest)
