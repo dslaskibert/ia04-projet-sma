@@ -20,6 +20,16 @@ func (c *Car) SetStrategy (strat CarStrategy) {
 }
 
 func (c *Car) chooseStation(stations []StationInfoView) (types.StationID, types.NodeID, []types.NodeID) {
+	available := make([]StationInfoView, 0, len(stations))
+	for _, info := range stations {
+		if info.Available {
+			available = append(available, info)
+		}
+	}
+	if len(available) > 0 {
+		stations = available
+	}
+
 	switch c.strategy {
 	case StrategyCheapest:
 		return c.chooseCheapestStation(stations)

@@ -436,6 +436,8 @@ func (c *Car) receiveReplies() {
 			case messages.QueuePositionMessage:
 				if m.Position == 0 {
 					c.state = StateCharging
+				} else if c.state == StateCharging {
+					c.state = StateInLine
 				}
 			case messages.ChargeFinishedMessage:
 				c.batteryLevel += m.EnergyGiven / c.maxBattery
