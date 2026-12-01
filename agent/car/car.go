@@ -277,23 +277,34 @@ func (c *Car) Decide(percept CarPerception) CarAction {
 				TargetNode: c.destNode,
 			}
 		}
-		_, distDest, _ := c.Map.ShortestPath(c.currentNode, c.destNode)
+		pathDest, distDest, err := c.Map.ShortestPath(c.currentNode, c.destNode)
+		if err != nil {
+			if !c.pickReachableDestination() {
+				return CarAction{CarID: c.id, Type: ActionType("NONE"), TargetNode: c.currentNode}
+			}
+			pathDest, distDest, err = c.Map.ShortestPath(c.currentNode, c.destNode)
+			if err != nil {
+				return CarAction{CarID: c.id, Type: ActionType("NONE"), TargetNode: c.currentNode}
+			}
+		}
 		if c.batteryLevel < c.batteryThreshold || distDest > c.Range() && c.batteryLevel < 0.99 {
 			bestStation, bestStationNode, bestPath := c.chooseStation(percept.StationInfos)
-			if c.targetStationID != 0 && c.targetStationID != bestStation {
-				c.stationChanges++
-			}
-			c.targetStationID = bestStation
-			c.state = StateToStation
-			c.path = bestPath
-			return CarAction{
-				CarID:      c.id,
-				Type:       ActionGoToStation,
-				TargetNode: bestStationNode,
+			if bestStation != 0 {
+				if c.targetStationID != 0 && c.targetStationID != bestStation {
+					c.stationChanges++
+				}
+				c.targetStationID = bestStation
+				c.state = StateToStation
+				c.path = bestPath
+				return CarAction{
+					CarID:      c.id,
+					Type:       ActionGoToStation,
+					TargetNode: bestStationNode,
+				}
 			}
 		}
 		if len(c.path) < 2 {
-			c.path, _, _ = c.Map.ShortestPath(c.currentNode, c.destNode)
+			c.path = pathDest
 		}
 		return CarAction{
 			CarID:      c.id,
@@ -322,7 +333,14 @@ func (c *Car) Decide(percept CarPerception) CarAction {
 		}
 
 		if len(c.path) < 2 {
-			c.path, _, _ = c.Map.ShortestPath(c.currentNode, stationNode)
+			if path, _, err := c.Map.ShortestPath(c.currentNode, stationNode); err == nil {
+				c.path = path
+			} else {
+				c.state = StateInRoute
+				c.targetStationID = 0
+				c.path = nil
+				return CarAction{CarID: c.id, Type: ActionType("NONE"), TargetNode: c.currentNode}
+			}
 		}
 
 		return CarAction{
@@ -332,9 +350,14 @@ func (c *Car) Decide(percept CarPerception) CarAction {
 		}
 
 	case StateArrivedDestination:
-		_, c.destNode = c.Map.RandomOriginDestination(c.Rng)
+		if !c.pickReachableDestination() {
+			return CarAction{
+				CarID:      c.id,
+				Type:       ActionType("NONE"),
+				TargetNode: c.currentNode,
+			}
+		}
 		c.state = StateInRoute
-		c.path, _, _ = c.Map.ShortestPath(c.currentNode, c.destNode)
 		return CarAction{
 			CarID:      c.id,
 			Type:       ActionMove,
@@ -343,17 +366,18 @@ func (c *Car) Decide(percept CarPerception) CarAction {
 
 	case StateAtStation:
 		if c.registry != nil {
-			st := c.registry.StationByID(c.targetStationID)
-			st.Inbox() <- messages.ArriveMessage{
-				CarID:     c.id,
-				NeededKWh: (1.0 - c.batteryLevel) * c.maxBattery,
-				ReplyChan: c.replyChan,
-			}
-			c.state = StateInLine
-			return CarAction{
-				CarID:      c.id,
-				Type:       ActionEnterQueue,
-				TargetNode: 0,
+			if st := c.registry.StationByID(c.targetStationID); st != nil {
+				st.Inbox() <- messages.ArriveMessage{
+					CarID:     c.id,
+					NeededKWh: (1.0 - c.batteryLevel) * c.maxBattery,
+					ReplyChan: c.replyChan,
+				}
+				c.state = StateInLine
+				return CarAction{
+					CarID:      c.id,
+					Type:       ActionEnterQueue,
+					TargetNode: 0,
+				}
 			}
 		}
 
@@ -447,7 +471,11 @@ func (c *Car) receiveReplies() {
 				c.state = StateInRoute
 				c.path = nil
 				if c.Map != nil {
-					c.path, _, _ = c.Map.ShortestPath(c.currentNode, c.destNode)
+					if path, _, err := c.Map.ShortestPath(c.currentNode, c.destNode); err == nil {
+						c.path = path
+					} else {
+						c.pickReachableDestination()
+					}
 				}
 				c.targetStationID = 0
 			}
@@ -455,4 +483,25 @@ func (c *Car) receiveReplies() {
 			return
 		}
 	}
+}
+
+// pulls a new destination reachable from currentNode
+func (c *Car) pickReachableDestination() bool {
+	if c.Map == nil || c.Rng == nil {
+		return false
+	}
+	const maxAttempts = 20
+	for range maxAttempts {
+		_, candidate := c.Map.RandomOriginDestination(c.Rng)
+		if candidate == c.currentNode {
+			continue
+		}
+		if path, _, err := c.Map.ShortestPath(c.currentNode, candidate); err == nil && len(path) >= 2 {
+			c.destNode = candidate
+			c.path = path
+			return true
+		}
+	}
+	c.path = nil
+	return false
 }
