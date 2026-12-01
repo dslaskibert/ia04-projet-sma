@@ -2,6 +2,7 @@ package car
 
 import (
 	"math/rand"
+	"sync"
 	
 	"github.com/dslaskibert/ia04-projet-sma/environment"
 	"github.com/dslaskibert/ia04-projet-sma/messages"
@@ -55,6 +56,8 @@ type CarAction struct {
 }
 
 type Car struct {
+	mu					sync.RWMutex
+	
 	id          		types.CarID
 	originNode  		types.NodeID
 	destNode    		types.NodeID
@@ -84,14 +87,18 @@ type Car struct {
 }
 
 type CarView struct {
-	ID              types.CarID
-	CurrentNode     types.NodeID
-	DestNode        types.NodeID
-	BatteryLevel    float64
-	MaxBattery      float64
-	State           CarState
-	TargetStationID types.StationID
-	Strategy        string
+	ID               types.CarID
+	OriginNode       types.NodeID
+	CurrentNode      types.NodeID
+	DestNode         types.NodeID
+	Route            []types.NodeID
+	BatteryLevel     float64
+	BatteryKWh       float64
+	MaxBattery       float64
+	State            CarState
+	TargetStationID  types.StationID
+	CurrentStationID types.StationID
+	Strategy         string
 
 	TravelTimeMin   int
 	WaitingTimeMin  int
@@ -101,20 +108,35 @@ type CarView struct {
 }
 
 func (c *Car) Snapshot() CarView {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+
+	route := make([]types.NodeID, len(c.path))
+	copy(route, c.path)
+
+	var currentStationID types.StationID
+	if c.state == StateAtStation || c.state == StateInLine || c.state == StateCharging {
+		currentStationID = c.targetStationID
+	}
+
 	return CarView{
-		ID:              c.id,
-		CurrentNode:     c.currentNode,
-		DestNode:        c.destNode,
-		BatteryLevel:    c.batteryLevel,
-		MaxBattery:      c.maxBattery,
-		State:           c.state,
-		TargetStationID: c.targetStationID,
-		Strategy:        string(c.strategy),
-		TravelTimeMin:   c.travelTimeMin,
-		WaitingTimeMin:  c.waitingTimeMin,
-		ChargingTimeMin: c.chargingTimeMin,
-		DistanceKm:      c.distanceKm,
-		StationChanges:  c.stationChanges,
+		ID:               c.id,
+		OriginNode:       c.originNode,
+		CurrentNode:      c.currentNode,
+		DestNode:         c.destNode,
+		Route:            route,
+		BatteryLevel:     c.batteryLevel,
+		BatteryKWh:       c.batteryLevel * c.maxBattery,
+		MaxBattery:       c.maxBattery,
+		State:            c.state,
+		TargetStationID:  c.targetStationID,
+		CurrentStationID: currentStationID,
+		Strategy:         string(c.strategy),
+		TravelTimeMin:    c.travelTimeMin,
+		WaitingTimeMin:   c.waitingTimeMin,
+		ChargingTimeMin:  c.chargingTimeMin,
+		DistanceKm:       c.distanceKm,
+		StationChanges:   c.stationChanges,
 	}
 }
 
@@ -138,6 +160,9 @@ func NewCar(id types.CarID, orig, dest types.NodeID, battery, maxBattery, consum
 
 // Step builds the current perception, triggers decision making and returns the chosen action
 func (c *Car) Step(now types.SimTime) CarAction {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
 	c.receiveReplies()
 
 	switch c.state {
@@ -497,6 +522,7 @@ func (c *Car) pickReachableDestination() bool {
 			continue
 		}
 		if path, _, err := c.Map.ShortestPath(c.currentNode, candidate); err == nil && len(path) >= 2 {
+			c.originNode = c.currentNode
 			c.destNode = candidate
 			c.path = path
 			return true
