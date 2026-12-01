@@ -1,17 +1,17 @@
 package car
 
 import (
-	"context"
-	"fmt"
 	"math/rand"
-
-	"github.com/dslaskibert/ia04-projet-sma/agent"
+	
 	"github.com/dslaskibert/ia04-projet-sma/environment"
+	"github.com/dslaskibert/ia04-projet-sma/messages"
 	"github.com/dslaskibert/ia04-projet-sma/types"
+	"github.com/dslaskibert/ia04-projet-sma/agent/station"
 )
 
-var _ agent.Agent = (*Car)(nil)
 
+// what the car can do in the turn
+type ActionType string
 type CarState string
 
 const (
@@ -39,16 +39,13 @@ type StationInfoView struct {
 	Available   bool
 }
 
-// what the car can do in the turn
-type ActionType string
-
 const (
-	ActionMove        ActionType = "MOVE"
-	ActionGoToStation ActionType = "GO_TO_STATION"
-	ActionEnterQueue  ActionType = "ENTER_QUEUE"
-	ActionLeaveQueue  ActionType = "LEAVE_QUEUE"
-	ActionCharge      ActionType = "CHARGE"
-	ActionStopCharge  ActionType = "STOP_CHARGE"
+	ActionMove        		ActionType = "MOVE"
+	ActionGoToStation 		ActionType = "GO_TO_STATION"
+	ActionEnterQueue  		ActionType = "ENTER_QUEUE"
+	ActionLeaveQueue  		ActionType = "LEAVE_QUEUE"
+	ActionCharge      		ActionType = "CHARGE"
+	ActionStopCharge  		ActionType = "STOP_CHARGE"
 )
 
 // what will be send to the environment
@@ -59,21 +56,31 @@ type CarAction struct {
 }
 
 type Car struct {
-	id          types.CarID
-	originNode  types.NodeID
-	destNode    types.NodeID
-	currentNode types.NodeID
-	path        []types.NodeID
+	id          		types.CarID
+	originNode  		types.NodeID
+	destNode    		types.NodeID
+	currentNode 		types.NodeID
+	path        		[]types.NodeID
 
-	batteryLevel float64
-	maxBattery   float64
-	consumption  float64
+	batteryLevel 		float64
+	maxBattery   		float64
+	consumption  		float64
 
-	state           CarState
-	targetStationID types.StationID
+	state           	CarState
+	targetStationID 	types.StationID
 
-	Map environment.Map
-	Rng *rand.Rand
+	strategy			CarStrategy 
+
+	travelTimeMin   	int     // minutes runing
+	waitingTimeMin  	int     // minutes in the line
+	chargingTimeMin 	int     // minutes charging
+	distanceKm      	float64 // total range in km
+	stationChanges  	int     // changes of target stations
+
+	Map 				environment.Map
+	Rng 				*rand.Rand
+	registry 			types.Registry
+	replyChan			chan messages.StationReply
 }
 
 type CarView struct {
@@ -84,6 +91,13 @@ type CarView struct {
 	MaxBattery      float64
 	State           CarState
 	TargetStationID types.StationID
+	Strategy        string
+
+	TravelTimeMin   int
+	WaitingTimeMin  int
+	ChargingTimeMin int
+	DistanceKm      float64
+	StationChanges  int
 }
 
 func (c *Car) Snapshot() CarView {
@@ -95,6 +109,12 @@ func (c *Car) Snapshot() CarView {
 		MaxBattery:      c.maxBattery,
 		State:           c.state,
 		TargetStationID: c.targetStationID,
+		Strategy:        string(c.strategy),
+		TravelTimeMin:   c.travelTimeMin,
+		WaitingTimeMin:  c.waitingTimeMin,
+		ChargingTimeMin: c.chargingTimeMin,
+		DistanceKm:      c.distanceKm,
+		StationChanges:  c.stationChanges,
 	}
 }
 
@@ -108,36 +128,24 @@ func NewCar(id types.CarID, orig, dest types.NodeID, battery, maxBattery, consum
 		maxBattery:   maxBattery,
 		consumption:  consumption,
 		state:        StateInRoute,
+		strategy:     StrategyNearest,
 		Map:          envMap,
 		Rng:          rng,
-	}
-}
-
-func (c *Car) Name() string {
-	return fmt.Sprintf("car-%d", c.id)
-}
-
-func (c *Car) Type() types.AgentType {
-	return types.AgentTypeCar
-}
-
-func (c *Car) Start(ctx context.Context, tickIn <-chan types.SimTime, doneOut chan<- struct{}) {
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case now := <-tickIn:
-			action := c.Step(now)
-			fmt.Printf("[%s] tick %d received (pos: %d, dest: %d, state: %s, battery: %.1f%%, action: %s)\n",
-				c.Name(), now, c.currentNode, c.destNode, c.state, c.batteryLevel*100, action.Type)
-
-			doneOut <- struct{}{}
-		}
+		replyChan: 	  make(chan messages.StationReply, 10),
 	}
 }
 
 // Step builds the current perception, triggers decision making and returns the chosen action
 func (c *Car) Step(now types.SimTime) CarAction {
+	c.receiveReplies()
+
+	switch c.state {
+	case StateInLine:
+		c.waitingTimeMin++
+	case StateCharging:
+		c.chargingTimeMin++
+	}
+
 	percept := CarPerception{
 		CurrentTick:  now,
 		NodePosition: c.currentNode,
@@ -176,17 +184,29 @@ func (c *Car) moveNextNode() {
 	c.currentNode = nextNode
 	c.path = c.path[1:]
 
-	c.batteryLevel -= (dist * c.consumption) / c.maxBattery
-	if c.batteryLevel <= 0 {
-		c.batteryLevel = 0
-		c.state = StateBrokenDown
-		return
-	}
+	c.travelTimeMin++
+	c.distanceKm += dist / 1000
 
-	// Check arrival at destination
-	if c.state == StateInRoute && c.currentNode == c.destNode {
+	c.batteryLevel -= (dist * c.consumption) / (c.maxBattery * 1000)
+	if c.state == StateToStation {
+		for _, stNode := range c.Map.Stations() {
+			if c.currentNode == stNode {
+				c.state = StateAtStation
+				c.path = nil
+				break
+			}
+		}
+	} else if c.state == StateInRoute && c.currentNode == c.destNode {
 		c.state = StateArrivedDestination
 		c.path = nil
+	}
+
+	if c.batteryLevel <= 0 {
+		c.batteryLevel = 0
+		if c.state != StateAtStation {
+			c.state = StateBrokenDown
+			return
+		}
 	}
 }
 
@@ -200,12 +220,28 @@ func (c *Car) perceiveStations() []StationInfoView {
 	views := make([]StationInfoView, 0, len(stationNodes))
 
 	for idx, nodeID := range stationNodes {
+		stID := types.StationID(idx + 1)
+		queueLen := 0
+		var price types.Price = 0
+		available := true
+
+		if c.registry != nil {
+			if handle := c.registry.StationByID(stID); handle != nil {
+				if snapProvider, ok := handle.(interface{ Snapshot() station.StationView }); ok {
+					snap := snapProvider.Snapshot()
+					queueLen = snap.QueueLength
+					price = snap.Price
+					available = snap.FreePumps > 0 || snap.QueueLength < 10
+				}
+			}
+		}
+
 		views = append(views, StationInfoView{
-			StationID:   types.StationID(idx + 1),
+			StationID:   stID,
 			NodeID:      nodeID,
-			QueueLength: 0,
-			Price:       0,
-			Available:   true,
+			QueueLength: queueLen,
+			Price:       price,
+			Available:   available,
 		})
 	}
 
@@ -216,7 +252,7 @@ func (c *Car) Range() float64 {
 	if c.consumption <= 0 {
 		return 0
 	}
-	return (c.batteryLevel * c.maxBattery) / c.consumption
+	return (c.batteryLevel * c.maxBattery / c.consumption) * 1000
 }
 
 // Decide determines the next action based on current state and perception
@@ -229,26 +265,23 @@ func (c *Car) Decide(percept CarPerception) CarAction {
 			break
 		}
 	}
-
 	switch c.state {
 	case StateInRoute:
+		if c.currentNode == c.destNode {
+			c.state = StateArrivedDestination
+			c.path = nil
+			return CarAction{
+				CarID: c.id,
+				Type: ActionType("NONE"),
+				TargetNode: c.destNode,
+			}
+		}
 		_, distDest, _ := c.Map.ShortestPath(c.currentNode, c.destNode)
 		if c.batteryLevel < 0.25 || distDest > c.Range() {
-			var bestStation types.StationID
-			var bestStationNode types.NodeID
-			var bestPath []types.NodeID
-			var minDist float64 = -1
-
-			for _, info := range percept.StationInfos {
-				pathSt, dist, err := c.Map.ShortestPath(c.currentNode, info.NodeID)
-				if err == nil && (minDist < 0 || dist < minDist) {
-					minDist = dist
-					bestStation = info.StationID
-					bestStationNode = info.NodeID
-					bestPath = pathSt
-				}
+			bestStation, bestStationNode, bestPath := c.chooseStation(percept.StationInfos)
+			if c.targetStationID != 0 && c.targetStationID != bestStation {
+				c.stationChanges++
 			}
-
 			c.targetStationID = bestStation
 			c.state = StateToStation
 			c.path = bestPath
@@ -258,11 +291,9 @@ func (c *Car) Decide(percept CarPerception) CarAction {
 				TargetNode: bestStationNode,
 			}
 		}
-
 		if len(c.path) < 2 {
 			c.path, _, _ = c.Map.ShortestPath(c.currentNode, c.destNode)
 		}
-
 		return CarAction{
 			CarID:      c.id,
 			Type:       ActionMove,
@@ -310,6 +341,21 @@ func (c *Car) Decide(percept CarPerception) CarAction {
 		}
 
 	case StateAtStation:
+		if c.registry != nil {
+			st := c.registry.StationByID(c.targetStationID)
+			st.Inbox() <- messages.ArriveMessage{
+				CarID:     c.id,
+				NeededKWh: (1.0 - c.batteryLevel) * c.maxBattery,
+				ReplyChan: c.replyChan,
+			}
+			c.state = StateInLine
+			return CarAction{
+				CarID:      c.id,
+				Type:       ActionEnterQueue,
+				TargetNode: 0,
+			}
+		}
+
 		if queueLength > 0 {
 			c.state = StateInLine
 			return CarAction{
@@ -340,10 +386,15 @@ func (c *Car) Decide(percept CarPerception) CarAction {
 			TargetNode: 0,
 		}
 
-	case StateCharging:
-		c.batteryLevel += 0.20 // just testing, this will be removed after
+		case StateCharging:
+		if c.registry != nil {
+			return CarAction{
+				CarID:      c.id,
+				Type:       ActionCharge,
+				TargetNode: 0,
+			}
+		}
 		if c.batteryLevel >= 1.0 {
-			c.batteryLevel = 1.0 // the car won't leave with more than 100% battery
 			c.state = StateInRoute
 			return CarAction{
 				CarID:      c.id,
@@ -369,6 +420,37 @@ func (c *Car) Decide(percept CarPerception) CarAction {
 			CarID:      c.id,
 			Type:       ActionType("NONE"),
 			TargetNode: 0,
+		}
+	}
+}
+
+func (c *Car) receiveReplies() {
+	if c.replyChan == nil {
+		return
+	}
+	for {
+		select {
+		case rep := <- c.replyChan:
+			switch m := rep.(type) {
+			case messages.QueuePositionMessage:
+				if m.Position == 0 {
+					c.state = StateCharging
+				}
+			case messages.ChargeFinishedMessage:
+				c.batteryLevel += m.EnergyGiven / c.maxBattery
+				if c.batteryLevel > 1.0 {
+					c.batteryLevel = 1.0
+				}
+				c.state = StateInRoute
+				c.path = nil
+				if c.Map != nil && c.Rng != nil {
+					_, c.destNode = c.Map.RandomOriginDestination(c.Rng)
+					c.path, _, _ = c.Map.ShortestPath(c.currentNode, c.destNode)
+				}
+				c.targetStationID = 0
+			}
+		default:
+			return
 		}
 	}
 }

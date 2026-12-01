@@ -42,6 +42,13 @@ func main() {
 	agtTest := agent.NewAgentTest("test", types.AgentTypeTest)
 	simu.RegisterAgent(agtTest)
 
+	strategies := []car.CarStrategy{
+		car.StrategyNearest,
+		car.StrategyCheapest,
+		car.StrategyShortestQueue,
+		car.StrategyCombined,
+	}
+
 	// Voitures : chacune a son propre RNG, seedé depuis le RNG principal
 	// TODO: passer aussi cfg.Cars.BatteryThreshold à NewCar quand le champ sera ajouté
 	for i := 1; i <= cfg.Cars.Count; i++ {
@@ -56,6 +63,8 @@ func main() {
 			carte,
 			carRng,
 		)
+		c.SetStrategy(strategies[(i-1)%len(strategies)])
+		c.SetRegistry(simu)
 		simu.RegisterAgent(c)
 	}
 
