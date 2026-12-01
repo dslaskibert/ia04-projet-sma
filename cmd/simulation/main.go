@@ -2,9 +2,12 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 	"math/rand"
+	"os"
+	"time"
 
 	"github.com/dslaskibert/ia04-projet-sma/agent"
 	"github.com/dslaskibert/ia04-projet-sma/agent/car"
@@ -132,8 +135,49 @@ func main() {
 		simu.RegisterAgent(st)
 	}
 
+	// Smoke test publication des snapshots
+
+	// dossier de sortie pour les snapshots JSON
+	if err := os.MkdirAll("snapshots", 0755); err != nil {
+		log.Printf("Création dossier snapshots/: %v", err)
+	}
+
+	// écrit la MapDefinition une fois au démarrage
+	mapDef := simu.MapDefinition()
+	mapData, mapErr := json.MarshalIndent(mapDef, "", "  ")
+	if mapErr == nil {
+		if err := os.WriteFile("snapshots/map.json", mapData, 0644); err != nil {
+			log.Printf("Écriture map.json: %v", err)
+		} else {
+			fmt.Printf("Map écrite : %d nœuds, %d arêtes → snapshots/map.json\n",
+				len(mapDef.Nodes), len(mapDef.Edges))
+		}
+	}
+
+	// goroutine qui consomme les snapshots et les persiste pour debug / démo
+	go func() {
+		for snap := range simu.Snapshots() {
+			fmt.Printf("[snapshot] tick=%d status=%s cars=%d stations=%d active=%d queued=%d charging=%d\n",
+				snap.Simulation.Tick, snap.Simulation.Status,
+				len(snap.Cars), len(snap.Stations),
+				snap.Metrics.ActiveCars, snap.Metrics.QueuedCars, snap.Metrics.ChargingCars)
+
+			data, err := json.MarshalIndent(snap, "", "  ")
+			if err != nil {
+				log.Printf("Encodage snapshot: %v", err)
+				continue
+			}
+			if err := os.WriteFile("snapshots/latest.json", data, 0644); err != nil {
+				log.Printf("Écriture snapshot: %v", err)
+			}
+		}
+	}()
+
 	// Lancement
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	simu.Run(ctx, cfg.MaxTicks)
+
+	// délai pour laisser la goroutine traiter le snapshot final
+	time.Sleep(100 * time.Millisecond)
 }
