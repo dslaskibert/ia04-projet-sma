@@ -69,14 +69,14 @@ func main() {
 	}
 
 	// Stations
-	// TODO: quand la PR euros de Judith sera mergée, types.Price(cfg.Stations.PriceEurosPerKWh) sans le *100
+
 	for i, node := range carte.Stations() {
 		st := station.NewStation(
 			types.StationID(i+1),
 			node,
 			cfg.Stations.PumpsPerStation,
 			cfg.Stations.PumpPowerKW,
-			types.Price(cfg.Stations.PriceEurosPerKWh*100),
+			types.Price(cfg.Stations.PriceEurosPerKWh),
 		)
 		simu.RegisterAgent(st)
 	}
