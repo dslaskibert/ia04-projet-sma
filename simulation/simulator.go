@@ -134,8 +134,15 @@ func (simu *Simu) Run(ctx context.Context, maxTicks int) {
 		}
 
 		fmt.Printf("Fin du tick %d\n", tick)
-		// TODO : construire et publier SimulationSnapshot
+		// publier le snapshot du tick terminé
+		snap := simu.buildSnapshot(int64(tick), api.StatusRunning)
+		simu.publishSnapshot(snap)
 	}
+
+	// dernier snapshot avec status completed
+	final := simu.buildSnapshot(int64(maxTicks), api.StatusCompleted)
+	simu.publishSnapshot(final)
+	fmt.Println("Log: Simulation terminée, snapshot final publié")
 }
 
 // conversion contrat API
