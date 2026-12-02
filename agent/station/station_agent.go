@@ -56,5 +56,6 @@ func (s *Station) StationInfo() types.StationInfo {
 		FreePumps:   snap.FreePumps,
 		NbPumps:     snap.NbPumps,
 		Available:   snap.Status == StationOperational,
+		Timestamp:   snap.Tick,
 	}
 }

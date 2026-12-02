@@ -24,6 +24,7 @@ func (s *Station) SetGrid(g *powergrid.Grid, margin types.Price) {
 
 // startTurn : début du tour, la station demande au réseau sa part de puissance
 func (s *Station) startTurn(now types.SimTime) {
+	s.tick = now
 	s.powerRatio = 1
 	if s.grid != nil {
 		s.powerRatio = s.grid.PowerRatio(now)

@@ -750,3 +750,17 @@ func TestCongestionToutEnPanneAvecReseau(t *testing.T) {
 		t.Errorf("prix à 9h00 = %.2f, attendu 0,37 + 0,12 = 0,49", float64(s.Snapshot().Price))
 	}
 }
+
+// StationInfo dit de quel tour date l'info (pour les voitures et le tableau d'info)
+func TestStationInfoTimestamp(t *testing.T) {
+	s := NewStation(1, 0, 2, 50, 0.30)
+	if ts := s.StationInfo().Timestamp; ts != 0 {
+		t.Errorf("avant le premier tour : Timestamp = %d, attendu 0", ts)
+	}
+	for tick := 1; tick <= 5; tick++ {
+		tour(s, types.SimTime(tick))
+	}
+	if ts := s.StationInfo().Timestamp; ts != 5 {
+		t.Errorf("après 5 tours : Timestamp = %d, attendu 5", ts)
+	}
+}

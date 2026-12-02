@@ -44,6 +44,7 @@ type Station struct {
 	price   types.Price
 	revenue types.Cost
 	inbox   chan any
+	tick    types.SimTime // dernier tour joué
 
 	basePrice   types.Price
 	pricing     PricingParams
@@ -87,7 +88,8 @@ type PumpView struct {
 type StationView struct {
 	ID          types.StationID
 	Node        types.NodeID
-	Status      string // StationOperational ou StationOutOfService
+	Tick        types.SimTime // dernier tour joué par la station
+	Status      string        // StationOperational ou StationOutOfService
 	NbPumps     int
 	FreePumps   int
 	QueueLength int
@@ -431,6 +433,7 @@ func (s *Station) Snapshot() StationView {
 	return StationView{
 		ID:              s.id,
 		Node:            s.node,
+		Tick:            s.tick,
 		Status:          status,
 		NbPumps:         len(s.pumps),
 		FreePumps:       s.freePumps(),
