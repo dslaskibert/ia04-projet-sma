@@ -311,3 +311,4 @@ func TestCarSnapshotThreadSafeAndContractFields(t *testing.T) {
 	}()
 	wg.Wait()
 }
+
