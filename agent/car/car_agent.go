@@ -17,6 +17,8 @@ func (c *Car) ID() types.CarID {
 }
 
 func (c *Car) Position() types.NodeID {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
 	return c.currentNode
 }
 
@@ -39,8 +41,9 @@ func (c *Car) Start(ctx context.Context, tickIn <-chan types.SimTime, doneOut ch
 			return
 		case now := <-tickIn:
 			action := c.Step(now)
-			fmt.Printf("[%s] tick %d received (pos: %d, dest: %d, strar: %s, state: %s, battery: %.1f%%, action: %s)\n",
-				c.Name(), now, c.currentNode, c.destNode, c.strategy, c.state, c.batteryLevel*100, action.Type)
+			snap := c.Snapshot()
+			fmt.Printf("[%s] tick %d received (pos: %d, dest: %d, strat: %s, state: %s, battery: %.1f%%, action: %s)\n",
+				c.Name(), now, snap.CurrentNode, snap.DestNode, snap.Strategy, snap.State, snap.BatteryLevel*100, action.Type)
 
 			doneOut <- struct{}{}
 		}

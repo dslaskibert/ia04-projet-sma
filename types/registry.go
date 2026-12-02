@@ -25,3 +25,19 @@ type CarHandle interface {
 	ID() CarID
 	Position() NodeID
 }
+// Informations publiques d'une station, partagées sans couplage entre packages
+type StationInfo struct {
+	StationID   StationID
+	NodeID      NodeID
+	Price       Price
+	QueueLength int
+	FreePumps   int
+	NbPumps     int
+	Available   bool
+	Timestamp   SimTime
+}
+
+// Interface optionnelle implémentée par une station pour exposer ses infos publiques
+type StationInfoProvider interface {
+	StationInfo() StationInfo
+}

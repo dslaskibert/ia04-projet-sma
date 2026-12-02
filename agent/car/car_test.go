@@ -6,9 +6,11 @@ import (
 	"math/rand"
 	"testing"
 	"time"
+	"sync"
 
 	"github.com/dslaskibert/ia04-projet-sma/environment/gridmap"
 	"github.com/dslaskibert/ia04-projet-sma/types"
+	"github.com/dslaskibert/ia04-projet-sma/messages"
 )
 
 func TestCar(t *testing.T) {
@@ -26,9 +28,9 @@ func TestCar(t *testing.T) {
 	fmt.Printf("[INIT] Charging station configured at node 12 (position (2,2))\n")
 	fmt.Printf("[INIT] RandomOriginDestination called -> Origin Node: %d, Destination Node: %d\n", orig, dest)
 
-	car := NewCar(1, orig, dest, 0.8, 100.0, 0.2, gridMap, rng)
+	car := NewCar(1, orig, dest, 0.8, 100.0, 0.2, 0.25, gridMap, rng)
 	fmt.Printf("[INIT] Car created -> ID: %d, Origin: %d, Destination: %d, Battery: %.1f%%, Autonomy Range: %.1fm\n",
-		car.id, car.originNode, car.destNode, car.batteryLevel*100, car.Range())
+	car.id, car.originNode, car.destNode, car.batteryLevel*100, car.Range())
 	fmt.Println("--------------------------------------------------------------------------------")
 
 	// Subtest 1: Agent interface check
@@ -194,8 +196,7 @@ func TestCar(t *testing.T) {
 	t.Run("Step_Movement_And_Battery", func(t *testing.T) {
 		fmt.Printf("\n[SUBTEST 5: STEP MOVEMENT & BATTERY CONSUMPTION]\n")
 		// Configure a test car with known start node 0 and destination 2
-		testCar := NewCar(99, 0, 2, 1.0, 100.0, 0.2, gridMap, rng)
-
+		testCar := NewCar(99, 0, 2, 1.0, 100.0, 0.2, 0.25, gridMap, rng)
 		initialBattery := testCar.batteryLevel
 		initialNode := testCar.currentNode
 		fmt.Printf("  -> Initial State: Node=%d, Battery=%.1f%%\n", initialNode, initialBattery*100)
@@ -228,4 +229,85 @@ func TestCar(t *testing.T) {
 
 	})
 	fmt.Println("================================================================================")
+}
+func TestCarBatteryThreshold(t *testing.T) {
+	rng := rand.New(rand.NewSource(1))
+	gm := gridmap.NewGridMap(5, 5, 100.0, [][2]int{{2, 2}})
+
+	c := NewCar(1, 0, 4, 0.35, 100.0, 0.2, 0.40, gm, rng)
+	action := c.Step(1)
+	if action.Type != ActionGoToStation {
+		t.Errorf("expected ActionGoToStation when battery (0.35) < threshold (0.40), got %s", action.Type)
+	}
+}
+
+func TestCarKeepsDestNodeAfterChargeWithoutLivelock(t *testing.T) {
+	rng := rand.New(rand.NewSource(2))
+	gm := gridmap.NewGridMap(5, 5, 100.0, [][2]int{{2, 2}})
+
+	c := NewCar(1, 12, 24, 0.1, 1.0, 5.0, 0.25, gm, rng)
+	c.state = StateCharging
+	c.targetStationID = 1
+
+	c.replyChan <- messages.ChargeFinishedMessage{CarID: 1, EnergyGiven: 0.9}
+	action := c.Step(1)
+
+	if c.destNode != 24 {
+		t.Errorf("expected original destNode 24 to be kept after charge, got %d", c.destNode)
+	}
+	if action.Type != ActionMove {
+		t.Errorf("expected ActionMove after charging to 100%% (no livelock), got %s", action.Type)
+	}
+}
+
+func TestCarPumpBreakdownReturnsToQueueAndIgnoresOutOfService(t *testing.T) {
+	rng := rand.New(rand.NewSource(3))
+	gm := gridmap.NewGridMap(5, 5, 100.0, [][2]int{{0, 1}, {4, 4}})
+
+	c := NewCar(1, 0, 24, 0.2, 100.0, 0.2, 0.25, gm, rng)
+	c.state = StateCharging
+	c.targetStationID = 1
+
+	c.replyChan <- messages.QueuePositionMessage{CarID: 1, Position: 1}
+	c.receiveReplies()
+	if c.state != StateInLine {
+		t.Errorf("expected StateInLine after pump breakdown during charge, got %s", c.state)
+	}
+
+	stations := []StationInfoView{
+		{StationID: 1, NodeID: 5, Price: 0.20, QueueLength: 0, Available: false},
+		{StationID: 2, NodeID: 24, Price: 0.40, QueueLength: 2, Available: true},
+	}
+	chosen, _, _ := c.chooseStation(stations)
+	if chosen != 2 {
+		t.Errorf("expected car to ignore out-of-service station 1 and pick station 2, got %d", chosen)
+	}
+}
+
+func TestCarSnapshotThreadSafeAndContractFields(t *testing.T) {
+	rng := rand.New(rand.NewSource(4))
+	gm := gridmap.NewGridMap(5, 5, 100.0, [][2]int{{2, 2}})
+
+	c := NewCar(7, 0, 4, 0.8, 50.0, 0.2, 0.25, gm, rng)
+	snap := c.Snapshot()
+	if snap.OriginNode != 0 || snap.BatteryKWh != 40.0 || snap.Route == nil {
+		t.Errorf("unexpected snapshot contract fields: %+v", snap)
+	}
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for tick := 1; tick <= 20; tick++ {
+			c.Step(types.SimTime(tick))
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 20; i++ {
+			_ = c.Snapshot()
+			_ = c.Position()
+		}
+	}()
+	wg.Wait()
 }
