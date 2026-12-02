@@ -1,21 +1,19 @@
 package car
 
-
 import (
 	"github.com/dslaskibert/ia04-projet-sma/types"
 )
 
-
 type CarStrategy string
 
 const (
-	StrategyNearest	  		CarStrategy = "nearest"
-	StrategyCheapest  		CarStrategy = "cheapest"
-	StrategyShortestQueue 	CarStrategy = "shortest_queue"
-	StrategyCombined 		CarStrategy = "combined"
+	StrategyNearest       CarStrategy = "nearest"
+	StrategyCheapest      CarStrategy = "cheapest"
+	StrategyShortestQueue CarStrategy = "shortest_queue"
+	StrategyCombined      CarStrategy = "combined"
 )
 
-func (c *Car) SetStrategy (strat CarStrategy) {
+func (c *Car) SetStrategy(strat CarStrategy) {
 	c.strategy = strat
 }
 
@@ -141,7 +139,7 @@ func (c *Car) chooseCombinedStation(stations []StationInfoView) (types.StationID
 			continue
 		}
 
-		score := (dist / 100.0) * wDist + float64(info.Price) * wPrice + float64(info.QueueLength) * wQueue
+		score := (dist/100.0)*wDist + float64(info.Price)*wPrice + float64(info.QueueLength)*wQueue
 
 		if minScore < 0 || score < minScore {
 			minScore = score

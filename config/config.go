@@ -37,7 +37,8 @@ type CarsConfig struct {
 	InitialBattery      float64 `yaml:"initial_battery"` // entre 0 et 1
 	MaxBatteryKWh       float64 `yaml:"max_battery_kwh"`
 	ConsumptionKWhPerKm float64 `yaml:"consumption_kwh_per_km"`
-	BatteryThreshold    float64 `yaml:"battery_threshold"` // fraction [0,1] sous laquelle on cherche une station
+	BatteryThreshold    float64 `yaml:"battery_threshold"`   // fraction [0,1] sous laquelle on cherche une station
+	SpeedKmH            float64 `yaml:"speed_kmh,omitempty"` // vitesse en km/h (0 = 1 nœud par tick)
 }
 
 type StationsConfig struct {
@@ -141,6 +142,9 @@ func (c *Config) validate() error {
 	}
 	if c.Stations.PriceEurosPerKWh <= 0 {
 		return fmt.Errorf("stations.price_euros_per_kwh doit être > 0, reçu %f", c.Stations.PriceEurosPerKWh)
+	}
+	if c.Cars.SpeedKmH < 0 {
+		return fmt.Errorf("cars.speed_kmh doit être >= 0, reçu %f", c.Cars.SpeedKmH)
 	}
 	if err := c.Stations.validatePricingAndFailures(); err != nil {
 		return err

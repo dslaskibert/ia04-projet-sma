@@ -4,13 +4,13 @@ import (
 	"context"
 	"fmt"
 	"math/rand"
+	"sync"
 	"testing"
 	"time"
-	"sync"
 
 	"github.com/dslaskibert/ia04-projet-sma/environment/gridmap"
-	"github.com/dslaskibert/ia04-projet-sma/types"
 	"github.com/dslaskibert/ia04-projet-sma/messages"
+	"github.com/dslaskibert/ia04-projet-sma/types"
 )
 
 func TestCar(t *testing.T) {
@@ -30,7 +30,7 @@ func TestCar(t *testing.T) {
 
 	car := NewCar(1, orig, dest, 0.8, 100.0, 0.2, 0.25, gridMap, rng)
 	fmt.Printf("[INIT] Car created -> ID: %d, Origin: %d, Destination: %d, Battery: %.1f%%, Autonomy Range: %.1fm\n",
-	car.id, car.originNode, car.destNode, car.batteryLevel*100, car.Range())
+		car.id, car.originNode, car.destNode, car.batteryLevel*100, car.Range())
 	fmt.Println("--------------------------------------------------------------------------------")
 
 	// Subtest 1: Agent interface check
@@ -160,72 +160,72 @@ func TestCar(t *testing.T) {
 				car.destNode, action.Type, action.TargetNode, car.state)
 		}
 		fmt.Println("--------------------------------------------------------------------------------")
-	
-	// Subtest 4: Snapshot
-	t.Run("Snapshot", func(t *testing.T) {
-		snap := car.Snapshot()
 
-		fmt.Printf("\n[SUBTEST 4: SNAPSHOT]\n")
-		fmt.Printf("	-> Snapshot captured: %+v\n", snap)
+		// Subtest 4: Snapshot
+		t.Run("Snapshot", func(t *testing.T) {
+			snap := car.Snapshot()
 
-		if snap.ID != car.id {
-			t.Errorf("expected ID %d, got %d", car.id, snap.ID)
-		}
-		if snap.BatteryLevel != car.batteryLevel {
-			t.Errorf("expected BatteryLevel %f, got %f", snap.BatteryLevel, car.batteryLevel)
-		}
-		if snap.MaxBattery != car.maxBattery {
-			t.Errorf("expected MaxBattery %f, got %f", snap.MaxBattery, car.maxBattery)
-		}
-		if snap.CurrentNode != car.currentNode {
-			t.Errorf("expected CurrentNode %d, got %d", snap.CurrentNode, car.currentNode)
-		}
-		if snap.DestNode != car.destNode {
-			t.Errorf("expected DestNode %d, got %d", snap.DestNode, car.destNode)
-		}
-		if snap.State != car.state {
-			t.Errorf("expected State %s, got %s", snap.State, car.state)
-		}
-		if snap.TargetStationID != car.targetStationID {
-			t.Errorf("expected TargetStationID %d, got %d", snap.TargetStationID, car.targetStationID)
-		}
-		fmt.Printf("	-> Result: PASS\n")
-	})
+			fmt.Printf("\n[SUBTEST 4: SNAPSHOT]\n")
+			fmt.Printf("	-> Snapshot captured: %+v\n", snap)
 
-	// Subtest 5: Step Movement & Battery Consumption
-	t.Run("Step_Movement_And_Battery", func(t *testing.T) {
-		fmt.Printf("\n[SUBTEST 5: STEP MOVEMENT & BATTERY CONSUMPTION]\n")
-		// Configure a test car with known start node 0 and destination 2
-		testCar := NewCar(99, 0, 2, 1.0, 100.0, 0.2, 0.25, gridMap, rng)
-		initialBattery := testCar.batteryLevel
-		initialNode := testCar.currentNode
-		fmt.Printf("  -> Initial State: Node=%d, Battery=%.1f%%\n", initialNode, initialBattery*100)
+			if snap.ID != car.id {
+				t.Errorf("expected ID %d, got %d", car.id, snap.ID)
+			}
+			if snap.BatteryLevel != car.batteryLevel {
+				t.Errorf("expected BatteryLevel %f, got %f", snap.BatteryLevel, car.batteryLevel)
+			}
+			if snap.MaxBattery != car.maxBattery {
+				t.Errorf("expected MaxBattery %f, got %f", snap.MaxBattery, car.maxBattery)
+			}
+			if snap.CurrentNode != car.currentNode {
+				t.Errorf("expected CurrentNode %d, got %d", snap.CurrentNode, car.currentNode)
+			}
+			if snap.DestNode != car.destNode {
+				t.Errorf("expected DestNode %d, got %d", snap.DestNode, car.destNode)
+			}
+			if snap.State != car.state {
+				t.Errorf("expected State %s, got %s", snap.State, car.state)
+			}
+			if snap.TargetStationID != car.targetStationID {
+				t.Errorf("expected TargetStationID %d, got %d", snap.TargetStationID, car.targetStationID)
+			}
+			fmt.Printf("	-> Result: PASS\n")
+		})
 
-		// Tick 1: Car should plan path [0, 1, 2] and move to node 1
-		action1 := testCar.Step(1)
-		fmt.Printf("  -> Step 1 Result: Action=%s, New Node=%d, Battery=%.1f%%\n", action1.Type, testCar.currentNode, testCar.batteryLevel*100)
+		// Subtest 5: Step Movement & Battery Consumption
+		t.Run("Step_Movement_And_Battery", func(t *testing.T) {
+			fmt.Printf("\n[SUBTEST 5: STEP MOVEMENT & BATTERY CONSUMPTION]\n")
+			// Configure a test car with known start node 0 and destination 2
+			testCar := NewCar(99, 0, 2, 1.0, 100.0, 0.2, 0.25, gridMap, rng)
+			initialBattery := testCar.batteryLevel
+			initialNode := testCar.currentNode
+			fmt.Printf("  -> Initial State: Node=%d, Battery=%.1f%%\n", initialNode, initialBattery*100)
 
-		if testCar.currentNode != 1 {
-			t.Errorf("expected currentNode = 1 after step 1, got %d", testCar.currentNode)
-		}
-		if testCar.batteryLevel >= initialBattery {
-			t.Errorf("expected battery to decrease after movement, got %f", testCar.batteryLevel)
-		}
+			// Tick 1: Car should plan path [0, 1, 2] and move to node 1
+			action1 := testCar.Step(1)
+			fmt.Printf("  -> Step 1 Result: Action=%s, New Node=%d, Battery=%.1f%%\n", action1.Type, testCar.currentNode, testCar.batteryLevel*100)
 
-		// Tick 2: Car should move from node 1 to node 2 (destination reached)
-		action2 := testCar.Step(2)
-		fmt.Printf("  -> Step 2 Result: Action=%s, New Node=%d, Battery=%.1f%%, State=%s\n",
-			action2.Type, testCar.currentNode, testCar.batteryLevel*100, testCar.state)
+			if testCar.currentNode != 1 {
+				t.Errorf("expected currentNode = 1 after step 1, got %d", testCar.currentNode)
+			}
+			if testCar.batteryLevel >= initialBattery {
+				t.Errorf("expected battery to decrease after movement, got %f", testCar.batteryLevel)
+			}
 
-		if testCar.currentNode != 2 {
-			t.Errorf("expected currentNode = 2 after step 2, got %d", testCar.currentNode)
-		}
-		if testCar.state != StateArrivedDestination {
-			t.Errorf("expected StateArrivedDestination upon reaching node 2, got %s", testCar.state)
-		}
+			// Tick 2: Car should move from node 1 to node 2 (destination reached)
+			action2 := testCar.Step(2)
+			fmt.Printf("  -> Step 2 Result: Action=%s, New Node=%d, Battery=%.1f%%, State=%s\n",
+				action2.Type, testCar.currentNode, testCar.batteryLevel*100, testCar.state)
 
-		fmt.Printf("  -> Result: PASS (Movement along path and battery consumption verified)\n")
-	}) 
+			if testCar.currentNode != 2 {
+				t.Errorf("expected currentNode = 2 after step 2, got %d", testCar.currentNode)
+			}
+			if testCar.state != StateArrivedDestination {
+				t.Errorf("expected StateArrivedDestination upon reaching node 2, got %s", testCar.state)
+			}
+
+			fmt.Printf("  -> Result: PASS (Movement along path and battery consumption verified)\n")
+		})
 
 	})
 	fmt.Println("================================================================================")
@@ -310,4 +310,74 @@ func TestCarSnapshotThreadSafeAndContractFields(t *testing.T) {
 		}
 	}()
 	wg.Wait()
+}
+func TestCarMoveBySpeedPerTick(t *testing.T) {
+	rng := rand.New(rand.NewSource(10))
+
+	t.Run("AdvancesMultipleNodesWithinBudget", func(t *testing.T) {
+		// Grade 10x1 com arestas de 100m; 18 km/h = 300 m/tick -> deve avançar 3 nós em 1 tick
+		gm := gridmap.NewGridMap(10, 1, 100.0, [][2]int{{9, 0}})
+		c := NewCar(1, 0, 9, 1.0, 100.0, 0.2, 0.25, gm, rng)
+		c.SetSpeed(18.0)
+
+		c.Step(1)
+		snap := c.Snapshot()
+		if snap.CurrentNode != 3 {
+			t.Errorf("expected node 3 after 1 tick at 18 km/h (300m), got %d", snap.CurrentNode)
+		}
+		if snap.TravelTimeMin != 1 {
+			t.Errorf("expected TravelTimeMin = 1, got %d", snap.TravelTimeMin)
+		}
+		if snap.DistanceKm < 0.299 || snap.DistanceKm > 0.301 {
+			t.Errorf("expected DistanceKm = 0.3, got %f", snap.DistanceKm)
+		}
+	})
+
+	t.Run("StopsAtDestinationBeforeBudgetExhausted", func(t *testing.T) {
+		// 30 km/h = 500 m/tick, destino a 200m (nó 2) -> para no nó 2 com ARRIVED_DESTINATION
+		gm := gridmap.NewGridMap(10, 1, 100.0, [][2]int{{9, 0}})
+		c := NewCar(2, 0, 2, 1.0, 100.0, 0.2, 0.25, gm, rng)
+		c.SetSpeed(30.0)
+
+		c.Step(1)
+		snap := c.Snapshot()
+		if snap.CurrentNode != 2 || snap.State != StateArrivedDestination {
+			t.Errorf("expected node 2 and ARRIVED_DESTINATION, got node=%d state=%s", snap.CurrentNode, snap.State)
+		}
+	})
+
+	t.Run("PreservesProgressAcrossTicksOnLongEdges", func(t *testing.T) {
+		// Aresta de 500m a 6 km/h (= 100 m/tick) -> deve levar exatamente 5 ticks para chegar ao nó 1
+		gm := gridmap.NewGridMap(5, 1, 500.0, [][2]int{{4, 0}})
+		c := NewCar(3, 0, 4, 1.0, 100.0, 0.2, 0.25, gm, rng)
+		c.SetSpeed(6.0)
+
+		for tick := 1; tick <= 4; tick++ {
+			c.Step(types.SimTime(tick))
+			if c.Position() != 0 {
+				t.Fatalf("tick %d: expected car still on edge 0->1 (node 0), got %d", tick, c.Position())
+			}
+		}
+		c.Step(5)
+		if c.Position() != 1 {
+			t.Errorf("tick 5: expected car to reach node 1 after 500m, got %d", c.Position())
+		}
+	})
+
+	t.Run("NoDistanceLostBetweenTicks", func(t *testing.T) {
+		// Arestas de 300m a 30 km/h (= 500 m/tick):
+		// Tick 1: 300m (nó 1) + 200m de progresso; Tick 2: 100m (nó 2) + 300m (nó 3) + 100m de progresso
+		gm := gridmap.NewGridMap(10, 1, 300.0, [][2]int{{9, 0}})
+		c := NewCar(4, 0, 9, 1.0, 100.0, 0.2, 0.25, gm, rng)
+		c.SetSpeed(30.0)
+
+		c.Step(1)
+		if c.Position() != 1 {
+			t.Errorf("tick 1: expected node 1, got %d", c.Position())
+		}
+		c.Step(2)
+		if c.Position() != 3 {
+			t.Errorf("tick 2: expected node 3 (1000m total = 3x300m + 100m), got %d", c.Position())
+		}
+	})
 }
