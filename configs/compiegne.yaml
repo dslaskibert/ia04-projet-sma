@@ -16,6 +16,7 @@ cars:
   max_battery_kwh: 60.0
   consumption_kwh_per_km: 0.15
   battery_threshold: 0.25
+  speed_kmh: 30.0
 
 stations:
   pumps_per_station: 2

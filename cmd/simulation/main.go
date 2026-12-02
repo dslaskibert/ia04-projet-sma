@@ -81,6 +81,7 @@ func main() {
 			carRng,
 		)
 		c.SetStrategy(strategies[(i-1)%len(strategies)])
+		c.SetSpeed(cfg.Cars.SpeedKmH)
 		c.SetRegistry(simu)
 		simu.RegisterAgent(c)
 	}
