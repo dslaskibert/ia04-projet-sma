@@ -3,6 +3,7 @@
 
 seed: 42
 max_ticks: 50
+start_hour: 7  # la simu commence à 7h (heure de pointe), un tour = une minute
 
 map:
   type: grid
@@ -34,3 +35,15 @@ stations:
   failures:
     rate_per_hour: 0.05  # pannes par borne et par heure (une toutes les 20 h en moyenne)
     repair_minutes: 30   # durée d'une réparation
+
+# Réseau électrique : puissance max et prix de gros par tranche horaire.
+# Avec le réseau, le prix de base des stations = prix de gros + marge
+# (price_euros_per_kwh ne sert plus que si on enlève cette section).
+grid:
+  capacity_kw: 0                       # 0 = pas de limite de puissance
+  station_margin_euros_per_kwh: 0.18   # 0.12 + 0.18 = 0.30, le prix d'avant en heures normales
+  off_peak_euros_per_kwh: 0.08         # prix de gros en heures creuses
+  normal_euros_per_kwh: 0.12           # prix de gros en heures normales
+  peak_euros_per_kwh: 0.20             # prix de gros en heures de pointe
+  off_peak_hours: [[22, 6]]            # heures creuses de 22h à 6h
+  peak_hours: [[7, 9], [17, 20]]       # heures de pointe de 7h à 9h et de 17h à 20h

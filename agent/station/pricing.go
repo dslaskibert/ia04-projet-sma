@@ -38,14 +38,26 @@ func (s *Station) SetPricing(p PricingParams) {
 	}
 	s.pricing = p
 	s.price = s.basePrice
+	s.priceFactor = 1
 }
 
-func (s *Station) updatePrice() {
+// updatePrice : prix du tour suivant (appelé à la fin du tour now)
+func (s *Station) updatePrice(now types.SimTime) {
+	if s.grid != nil {
+		// avec le réseau, le prix de base suit le prix de gros du tour suivant
+		s.basePrice = s.grid.WholesalePrice(now+1) + s.margin
+	}
 	switch s.pricing.Policy {
 	case PricingCongestion:
 		s.price = s.clampPrice(s.congestionPrice())
 	case PricingTatonnement:
 		s.price = s.clampPrice(s.tatonnementPrice())
+		if s.basePrice > 0 {
+			s.priceFactor = float64(s.price / s.basePrice)
+		}
+	default:
+		// prix fixe : le prix de base (qui suit le prix de gros s'il y a un réseau)
+		s.price = s.basePrice
 	}
 }
 
@@ -58,15 +70,17 @@ func (s *Station) congestionPrice() types.Price {
 		}
 	}
 	if totalPower == 0 {
-		return s.price // plus aucune borne ne marche : on garde le dernier prix
+		// plus aucune borne ne marche : on garde le dernier péage (le prix de base peut changer avec le réseau)
+		return s.basePrice + s.toll
 	}
-	toll := s.pricing.ValueOfTimeHour * float64(len(s.queue)) / totalPower
-	return s.basePrice + types.Price(toll)
+	s.toll = types.Price(s.pricing.ValueOfTimeHour * float64(len(s.queue)) / totalPower)
+	return s.basePrice + s.toll
 }
 
 // tatonnementPrice : nouveau prix = ancien prix x (1 + vitesse x (charge - occupation visée)),
-
+// avec le réseau c'est le rapport prix / prix de base qui s'ajuste, pour que le prix suive le prix de gros
 func (s *Station) tatonnementPrice() types.Price {
+	previous := float64(s.basePrice) * s.priceFactor
 	working, busy := 0, 0
 	for _, p := range s.pumps {
 		if !p.Broken {
@@ -77,10 +91,10 @@ func (s *Station) tatonnementPrice() types.Price {
 		}
 	}
 	if working == 0 {
-		return s.price // plus aucune borne ne marche : on garde le dernier prix
+		return types.Price(previous) // plus aucune borne ne marche : on garde le dernier prix
 	}
 	load := float64(busy+len(s.queue)) / float64(working)
-	return types.Price(float64(s.price) * (1 + s.pricing.AdjustSpeed*(load-s.pricing.TargetOccupancy)))
+	return types.Price(previous * (1 + s.pricing.AdjustSpeed*(load-s.pricing.TargetOccupancy)))
 }
 
 // clampPrice : garde le prix entre le minimum et le maximum (et jamais négatif)

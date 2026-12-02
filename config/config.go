@@ -13,11 +13,13 @@ import (
 // du fichier sur les champs Go (les noms Go sont en PascalCase par
 // convention, les clés YAML en snake_case).
 type Config struct {
-	Seed     int64          `yaml:"seed"`
-	MaxTicks int            `yaml:"max_ticks"`
-	Map      MapConfig      `yaml:"map"`
-	Cars     CarsConfig     `yaml:"cars"`
-	Stations StationsConfig `yaml:"stations"`
+	Seed      int64          `yaml:"seed"`
+	MaxTicks  int            `yaml:"max_ticks"`
+	StartHour int            `yaml:"start_hour"` // heure de la journée au tour 1 (0-23, 0 par défaut), un tour = une minute
+	Map       MapConfig      `yaml:"map"`
+	Cars      CarsConfig     `yaml:"cars"`
+	Stations  StationsConfig `yaml:"stations"`
+	Grid      *GridConfig    `yaml:"grid,omitempty"` // réseau électrique, absent = pas de réseau
 }
 
 type MapConfig struct {
@@ -67,6 +69,21 @@ type FailuresConfig struct {
 	RepairMinutes int     `yaml:"repair_minutes"` // durée d'une réparation, en minutes
 }
 
+// GridConfig : réseau électrique (voir agent/powergrid)
+// Avec le réseau, le prix de base des stations = prix de gros + marge
+// (stations.price_euros_per_kwh ne sert plus que sans réseau).
+type GridConfig struct {
+	CapacityKW               float64 `yaml:"capacity_kw"`                  // puissance max pour toutes les stations, 0 = pas de limite
+	StationMarginEurosPerKWh float64 `yaml:"station_margin_euros_per_kwh"` // marge des stations au-dessus du prix de gros
+
+	OffPeakEurosPerKWh float64 `yaml:"off_peak_euros_per_kwh"` // prix de gros en heures creuses
+	NormalEurosPerKWh  float64 `yaml:"normal_euros_per_kwh"`   // prix de gros le reste du temps
+	PeakEurosPerKWh    float64 `yaml:"peak_euros_per_kwh"`     // prix de gros en heures de pointe
+
+	OffPeakHours [][2]int `yaml:"off_peak_hours"` // tranches [début, fin[ en heures, ex [22, 6] = de 22h à 6h
+	PeakHours    [][2]int `yaml:"peak_hours"`     // ex [7, 9] = de 7h à 9h
+}
+
 // Load lit et parse un fichier YAML depuis le chemin donné.
 // Valide ensuite la cohérence des valeurs (bornes, non-zéros).
 func Load(path string) (*Config, error) {
@@ -91,6 +108,14 @@ func Load(path string) (*Config, error) {
 func (c *Config) validate() error {
 	if c.MaxTicks <= 0 {
 		return fmt.Errorf("max_ticks doit être > 0, reçu %d", c.MaxTicks)
+	}
+	if c.StartHour < 0 || c.StartHour > 23 {
+		return fmt.Errorf("start_hour doit être entre 0 et 23, reçu %d", c.StartHour)
+	}
+	if c.Grid != nil {
+		if err := c.Grid.validate(); err != nil {
+			return err
+		}
 	}
 
 	switch c.Map.Type {
@@ -183,6 +208,46 @@ func (s StationsConfig) validatePricingAndFailures() error {
 	}
 	if f.RatePerHour > 0 && f.RepairMinutes <= 0 {
 		return fmt.Errorf("stations.failures.repair_minutes doit être > 0 quand il y a des pannes, reçu %d", f.RepairMinutes)
+	}
+	return nil
+}
+
+// validate : vérifie la section grid (réseau électrique)
+func (g GridConfig) validate() error {
+	if g.CapacityKW < 0 {
+		return fmt.Errorf("grid.capacity_kw doit être >= 0 (0 = pas de limite), reçu %f", g.CapacityKW)
+	}
+	if g.StationMarginEurosPerKWh < 0 {
+		return fmt.Errorf("grid.station_margin_euros_per_kwh doit être >= 0, reçu %f", g.StationMarginEurosPerKWh)
+	}
+	if g.OffPeakEurosPerKWh < 0 || g.NormalEurosPerKWh < 0 || g.PeakEurosPerKWh < 0 {
+		return fmt.Errorf("grid : les prix de gros doivent être >= 0, reçu %f, %f et %f",
+			g.OffPeakEurosPerKWh, g.NormalEurosPerKWh, g.PeakEurosPerKWh)
+	}
+
+	// chaque heure de la journée est soit creuse, soit de pointe, soit normale (pas les deux)
+	var tranche [24]string
+	for _, t := range []struct {
+		name   string
+		ranges [][2]int
+	}{{"off_peak_hours", g.OffPeakHours}, {"peak_hours", g.PeakHours}} {
+		for _, r := range t.ranges {
+			start, end := r[0], r[1]
+			if start < 0 || start > 23 || end < 0 || end > 24 || start == end {
+				return fmt.Errorf("grid.%s : tranche [%d, %d] invalide (début entre 0 et 23, fin entre 0 et 24, différents)",
+					t.name, start, end)
+			}
+			for h := start; ; {
+				if tranche[h] != "" && tranche[h] != t.name {
+					return fmt.Errorf("grid : %dh est à la fois dans %s et dans %s", h, tranche[h], t.name)
+				}
+				tranche[h] = t.name
+				h = (h + 1) % 24
+				if h == end%24 {
+					break
+				}
+			}
+		}
 	}
 	return nil
 }
