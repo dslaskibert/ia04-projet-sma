@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"log"
 	"math/rand"
@@ -22,10 +23,14 @@ import (
 )
 
 func main() {
+	// Flag CLI pour choisir le scénario sans recompiler
+	configPath := flag.String("config", "configs/compiegne.yaml", "chemin vers le fichier YAML de config")
+	flag.Parse()
+
 	// Chargement de la config
-	cfg, err := config.Load("configs/compiegne.yaml")
+	cfg, err := config.Load(*configPath)
 	if err != nil {
-		log.Fatalf("Chargement config: %v", err)
+		log.Fatalf("Chargement config %q: %v", *configPath, err)
 	}
 	fmt.Printf("Config chargée: %+v\n", cfg)
 
