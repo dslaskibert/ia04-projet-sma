@@ -68,6 +68,7 @@ type Car struct {
 	maxBattery   		float64
 	consumption  		float64
 	batteryThreshold 	float64
+	speedKmH            float64 // velocity in km/h (0 = 1 node per tick)
 
 	state           	CarState
 	targetStationID 	types.StationID
@@ -158,6 +159,12 @@ func NewCar(id types.CarID, orig, dest types.NodeID, battery, maxBattery, consum
 	}
 }
 
+func (c *Car) SetSpeed(speedKmH float64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.speedKmH = speedKmH
+}
+
 // Step builds the current perception, triggers decision making and returns the chosen action
 func (c *Car) Step(now types.SimTime) CarAction {
 	c.mu.Lock()
@@ -193,46 +200,72 @@ func (c *Car) moveNextNode() {
 		return
 	}
 
-	nextNode := c.path[1]
-	var dist float64
-	var edgeFound bool
-	for _, edge := range c.Map.Edges(c.currentNode) {
-		if edge.To() == nextNode {
-			dist = edge.Length()
-			edgeFound = true
-			break
-		}
-	}
-	if !edgeFound {
-		return
+	budgetM := 0.0
+	if c.speedKmH > 0 {
+		budgetM = c.speedKmH * 1000.0 / 60.0
 	}
 
-	c.currentNode = nextNode
-	c.path = c.path[1:]
+	remainingM := budgetM
+	moved := false
 
-	c.travelTimeMin++
-	c.distanceKm += dist / 1000
-
-	c.batteryLevel -= (dist * c.consumption) / (c.maxBattery * 1000)
-	if c.state == StateToStation {
-		for _, stNode := range c.Map.Stations() {
-			if c.currentNode == stNode {
-				c.state = StateAtStation
-				c.path = nil
+	for len(c.path) >= 2 {
+		nextNode := c.path[1]
+		var dist float64
+		var edgeFound bool
+		for _, edge := range c.Map.Edges(c.currentNode) {
+			if edge.To() == nextNode {
+				dist = edge.Length()
+				edgeFound = true
 				break
 			}
 		}
-	} else if c.state == StateInRoute && c.currentNode == c.destNode {
-		c.state = StateArrivedDestination
-		c.path = nil
+		if !edgeFound {
+			break
+		}
+
+		if moved && (c.speedKmH <= 0 || dist > remainingM) {
+			break
+		}
+
+		c.currentNode = nextNode
+		c.path = c.path[1:]
+		moved = true
+		remainingM -= dist
+
+		c.distanceKm += dist / 1000
+		c.batteryLevel -= (dist * c.consumption) / (c.maxBattery * 1000)
+
+		if c.state == StateToStation {
+			for _, stNode := range c.Map.Stations() {
+				if c.currentNode == stNode {
+					c.state = StateAtStation
+					c.path = nil
+					break
+				}
+			}
+		} else if c.state == StateInRoute && c.currentNode == c.destNode {
+			c.state = StateArrivedDestination
+			c.path = nil
+		}
+
+		if c.batteryLevel <= 0 {
+			c.batteryLevel = 0
+			if c.state != StateAtStation {
+				c.state = StateBrokenDown
+				break
+			}
+		}
+
+		if c.state == StateAtStation || c.state == StateArrivedDestination {
+			break
+		}
+		if c.speedKmH <= 0 {
+			break
+		}
 	}
 
-	if c.batteryLevel <= 0 {
-		c.batteryLevel = 0
-		if c.state != StateAtStation {
-			c.state = StateBrokenDown
-			return
-		}
+	if moved {
+		c.travelTimeMin++
 	}
 }
 
