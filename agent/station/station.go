@@ -47,7 +47,8 @@ type Station struct {
 
 	basePrice   types.Price
 	pricing     PricingParams
-	priceFactor float64 // tatonnement : prix / prix de base (voir pricing.go)
+	priceFactor float64     // tatonnement : prix / prix de base (voir pricing.go)
+	toll        types.Price // congestion : dernier péage calculé
 
 	// réseau électrique (nil = pas de réseau : toute la puissance, prix de base fixe)
 	grid       *powergrid.Grid

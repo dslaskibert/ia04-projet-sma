@@ -726,3 +726,27 @@ func TestDeuxStationsSurLeReseau(t *testing.T) {
 		t.Errorf("réseau = %+v, attendu tour 30, part 0,5, 50 kW utilisés, %.4f kWh au total", st, 2*want)
 	}
 }
+
+// Péage de congestion avec le réseau quand la seule borne tombe en panne :
+// on garde le dernier péage mais le prix de base suit quand même le prix de gros (9h)
+func TestCongestionToutEnPanneAvecReseau(t *testing.T) {
+	s := NewStation(1, 0, 1, 50, 0.30)
+	s.SetPricing(PricingParams{Policy: PricingCongestion, ValueOfTimeHour: 6})
+	s.SetGrid(reseau8h(), 0.25)
+
+	s.Inbox() <- arrivee(1, 100, nil)
+	s.Inbox() <- arrivee(2, 100, nil)
+	for tick := 1; tick <= 59; tick++ {
+		tour(s, types.SimTime(tick))
+	}
+	// 1 voiture en file : péage 6 x 1 / 50 = 0,12
+	if !presque(float64(s.Snapshot().Price), 0.57) {
+		t.Fatalf("prix à 8h59 = %.2f, attendu 0,45 + 0,12 = 0,57", float64(s.Snapshot().Price))
+	}
+
+	s.SetFailures(60, 100, rand.New(rand.NewSource(1))) // la borne casse au tour 60
+	tour(s, 60)
+	if !presque(float64(s.Snapshot().Price), 0.49) {
+		t.Errorf("prix à 9h00 = %.2f, attendu 0,37 + 0,12 = 0,49", float64(s.Snapshot().Price))
+	}
+}

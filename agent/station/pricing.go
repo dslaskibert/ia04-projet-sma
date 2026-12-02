@@ -70,10 +70,11 @@ func (s *Station) congestionPrice() types.Price {
 		}
 	}
 	if totalPower == 0 {
-		return s.price // plus aucune borne ne marche : on garde le dernier prix
+		// plus aucune borne ne marche : on garde le dernier péage (le prix de base peut changer avec le réseau)
+		return s.basePrice + s.toll
 	}
-	toll := s.pricing.ValueOfTimeHour * float64(len(s.queue)) / totalPower
-	return s.basePrice + types.Price(toll)
+	s.toll = types.Price(s.pricing.ValueOfTimeHour * float64(len(s.queue)) / totalPower)
+	return s.basePrice + s.toll
 }
 
 // tatonnementPrice : nouveau prix = ancien prix x (1 + vitesse x (charge - occupation visée)),
