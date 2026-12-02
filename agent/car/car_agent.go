@@ -1,14 +1,12 @@
 package car
 
-
 import (
 	"context"
 	"fmt"
-	
+
 	"github.com/dslaskibert/ia04-projet-sma/agent"
 	"github.com/dslaskibert/ia04-projet-sma/types"
 )
-
 
 var _ agent.Agent = (*Car)(nil)
 
