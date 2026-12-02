@@ -143,6 +143,7 @@ func (simu *Simu) Run(ctx context.Context, maxTicks int) {
 	final := simu.buildSnapshot(int64(maxTicks), api.StatusCompleted)
 	simu.publishSnapshot(final)
 	fmt.Println("Log: Simulation terminée, snapshot final publié")
+	close(simu.snapshots)
 }
 
 // conversion contrat API

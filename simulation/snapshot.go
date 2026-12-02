@@ -2,26 +2,41 @@ package simulation
 
 import (
 	"fmt"
+	"sort"
 
 	"github.com/dslaskibert/ia04-projet-sma/agent/car"
 	"github.com/dslaskibert/ia04-projet-sma/agent/station"
 	"github.com/dslaskibert/ia04-projet-sma/api"
+	"github.com/dslaskibert/ia04-projet-sma/types"
 )
 
 // construit à la fin des ticks un SimulationSnapshot à partir de l'état du moteur.
 func (simu *Simu) buildSnapshot(tick int64, status api.SimulationStatus) api.SimulationSnapshot {
+	// Cars : on trie par ID pour un JSON déterministe (les maps Go sont aléatoires)
+	carIDs := make([]types.CarID, 0, len(simu.carByID))
+	for id := range simu.carByID {
+		carIDs = append(carIDs, id)
+	}
+	sort.Slice(carIDs, func(i, j int) bool { return carIDs[i] < carIDs[j] })
+
 	// cast vers *car.Car pour accéder à Snapshot()
-	carStates := make([]api.CarState, 0, len(simu.carByID))
-	for _, handle := range simu.carByID {
-		if c, ok := handle.(*car.Car); ok {
+	carStates := make([]api.CarState, 0, len(carIDs))
+	for _, id := range carIDs {
+		if c, ok := simu.carByID[id].(*car.Car); ok {
 			carStates = append(carStates, carViewToAPI(c.Snapshot()))
 		}
 	}
 
 	// pareil avec *station.Station
-	stationStates := make([]api.StationState, 0, len(simu.stationByID))
-	for _, handle := range simu.stationByID {
-		if s, ok := handle.(*station.Station); ok {
+	stationIDs := make([]types.StationID, 0, len(simu.stationByID))
+	for id := range simu.stationByID {
+		stationIDs = append(stationIDs, id)
+	}
+	sort.Slice(stationIDs, func(i, j int) bool { return stationIDs[i] < stationIDs[j] })
+
+	stationStates := make([]api.StationState, 0, len(stationIDs))
+	for _, id := range stationIDs {
+		if s, ok := simu.stationByID[id].(*station.Station); ok {
 			stationStates = append(stationStates, stationViewToAPI(s.Snapshot()))
 		}
 	}
@@ -49,23 +64,17 @@ func carViewToAPI(v car.CarView) api.CarState {
 		EdgeID:       "", // J3 toujours vide
 		EdgeProgress: 0,  // J3 toujours 0
 	}
-
-	targetStationID := ""
-	if v.TargetStationID != 0 {
-		targetStationID = fmt.Sprintf("station-%d", v.TargetStationID)
-	}
-
 	return api.CarState{
 		ID:                 fmt.Sprintf("car-%d", v.ID),
 		Position:           pos,
-		OriginNodeID:       "", // TODO: exposer originNode dans CarView
+		OriginNodeID:       fmt.Sprintf("node-%d", v.OriginNode),
 		DestinationNodeID:  fmt.Sprintf("node-%d", v.DestNode),
-		Route:              []string{}, // TODO: exposer path dans CarView
-		BatteryKWh:         v.BatteryLevel * v.MaxBattery,
+		Route:              nodeIDsToStrings(v.Route),
+		BatteryKWh:         v.BatteryKWh,
 		BatteryCapacityKWh: v.MaxBattery,
 		Status:             carStateToStatus(v.State),
-		TargetStationID:    targetStationID,
-		CurrentStationID:   "", // TODO: tracking quand la voiture est physiquement dans une station
+		TargetStationID:    stationIDToString(v.TargetStationID),
+		CurrentStationID:   stationIDToString(v.CurrentStationID),
 		Strategy:           v.Strategy,
 		TravelTimeMin:      v.TravelTimeMin,
 		WaitingTimeMin:     v.WaitingTimeMin,
@@ -73,6 +82,22 @@ func carViewToAPI(v car.CarView) api.CarState {
 		DistanceKm:         v.DistanceKm,
 		StationChanges:     v.StationChanges,
 	}
+}
+
+// conversion ID en str
+func nodeIDsToStrings(nodes []types.NodeID) []string {
+	out := make([]string, len(nodes))
+	for i, id := range nodes {
+		out[i] = fmt.Sprintf("node-%d", id)
+	}
+	return out
+}
+
+func stationIDToString(id types.StationID) string {
+	if id == 0 {
+		return ""
+	}
+	return fmt.Sprintf("station-%d", id)
 }
 
 // convertit l'état interne en CarStatus du contrat
