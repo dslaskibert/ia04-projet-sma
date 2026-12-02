@@ -103,6 +103,7 @@ func main() {
 		})
 		fmt.Printf("Réseau électrique : capacité %.0f kW (0 = sans limite), départ à %dh, prix de gros %.2f €/kWh\n",
 			g.CapacityKW, cfg.StartHour, float64(reseau.WholesalePrice(1)))
+		simu.SetPowerGrid(reseau)
 	}
 
 	// Stations

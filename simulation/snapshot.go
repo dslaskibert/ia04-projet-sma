@@ -50,10 +50,11 @@ func (simu *Simu) buildSnapshot(tick int64, status api.SimulationStatus) api.Sim
 			Status:     status,
 			MapVersion: "v1",
 		},
-		Cars:     carStates,
-		Stations: stationStates,
-		Metrics:  metrics,
-		Events:   []api.SimulationEvent{}, // J3 liste vide
+		Cars:        carStates,
+		Stations:    stationStates,
+		Electricity: simu.electricityState(),
+		Metrics:     metrics,
+		Events:      []api.SimulationEvent{}, // J3 liste vide
 	}
 }
 
@@ -237,4 +238,19 @@ func (simu *Simu) publishSnapshot(snap api.SimulationSnapshot) {
 	}
 	// envoie le nouveau snapshot
 	simu.snapshots <- snap
+}
+
+// construit l'état du réseau si branché
+func (simu *Simu) electricityState() *api.ElectricityState {
+	if simu.grid == nil {
+		return nil
+	}
+	st := simu.grid.State()
+	return &api.ElectricityState{
+		AvailablePowerKW:     st.AvailablePowerKW,
+		RequestedPowerKW:     st.RequestedPowerKW,
+		UsedPowerKW:          st.UsedPowerKW,
+		WholesalePricePerKWh: float64(st.WholesalePricePerKWh),
+		TotalEnergyKWh:       st.TotalEnergyKWh,
+	}
 }

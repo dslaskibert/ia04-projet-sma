@@ -6,6 +6,7 @@ import (
 	"sort"
 
 	"github.com/dslaskibert/ia04-projet-sma/agent"
+	"github.com/dslaskibert/ia04-projet-sma/agent/powergrid"
 	"github.com/dslaskibert/ia04-projet-sma/api"
 	"github.com/dslaskibert/ia04-projet-sma/environment"
 	"github.com/dslaskibert/ia04-projet-sma/types"
@@ -33,6 +34,8 @@ type Simu struct {
 	// Publication de snapshots : channel bufferisé de taille 1 qui "garde le plus récent"
 	// pour que l'interface ait l'état le plus récent
 	snapshots chan api.SimulationSnapshot
+
+	grid *powergrid.Grid
 }
 
 // Vérification à la compilation que *Simu implémente types.Registry.
@@ -101,6 +104,11 @@ func (simu *Simu) CarByID(id types.CarID) types.CarHandle {
 // Le moteur y publie après chaque tick en écrasant le précédent
 func (simu *Simu) Snapshots() <-chan api.SimulationSnapshot {
 	return simu.snapshots
+}
+
+// branche le réseau électrique
+func (simu *Simu) SetPowerGrid(g *powergrid.Grid) {
+	simu.grid = g
 }
 
 // renvoie la définition de la carte (nœuds + arêtes) au format du contrat
