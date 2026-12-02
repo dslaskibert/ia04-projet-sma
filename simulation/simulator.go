@@ -6,6 +6,9 @@ import (
 	"sort"
 
 	"github.com/dslaskibert/ia04-projet-sma/agent"
+	"github.com/dslaskibert/ia04-projet-sma/agent/powergrid"
+	"github.com/dslaskibert/ia04-projet-sma/api"
+	"github.com/dslaskibert/ia04-projet-sma/environment"
 	"github.com/dslaskibert/ia04-projet-sma/types"
 )
 
@@ -18,21 +21,35 @@ type agentSlot struct {
 // moteur de la simulation
 // - gère les ticks de simulation
 // - liste des agents
+// - expose un channel de snapshots lu par le backend d'Arthur et une MapDefinition initiale pour la carte
 type Simu struct {
+	id     string // identifiant l'exécution ex "sim-001"
+	carte  environment.Map
 	agents []agentSlot
 
 	// Registre des agents
 	stationByID map[types.StationID]types.StationHandle
 	carByID     map[types.CarID]types.CarHandle
+
+	// Publication de snapshots : channel bufferisé de taille 1 qui "garde le plus récent"
+	// pour que l'interface ait l'état le plus récent
+	snapshots chan api.SimulationSnapshot
+
+	grid *powergrid.Grid
 }
 
 // Vérification à la compilation que *Simu implémente types.Registry.
 var _ types.Registry = (*Simu)(nil)
 
-func NewSimu() *Simu {
+// NewSimu crée un simulateur pour la carte donnée
+// id : pour que le frontend sache qu'il parle bien à la même simu
+func NewSimu(id string, carte environment.Map) *Simu {
 	return &Simu{
+		id:          id,
+		carte:       carte,
 		stationByID: make(map[types.StationID]types.StationHandle),
 		carByID:     make(map[types.CarID]types.CarHandle),
+		snapshots:   make(chan api.SimulationSnapshot, 1),
 	}
 }
 
@@ -81,6 +98,26 @@ func (simu *Simu) CarByID(id types.CarID) types.CarHandle {
 	return simu.carByID[id]
 }
 
+// publication vers le backend
+
+// Snapshots expose le channel de snapshots pour le backend
+// Le moteur y publie après chaque tick en écrasant le précédent
+func (simu *Simu) Snapshots() <-chan api.SimulationSnapshot {
+	return simu.snapshots
+}
+
+// branche le réseau électrique
+func (simu *Simu) SetPowerGrid(g *powergrid.Grid) {
+	simu.grid = g
+}
+
+// renvoie la définition de la carte (nœuds + arêtes) au format du contrat
+// Appelée une fois par le backend au démarrage et ne change pas pendant l'exécution
+func (simu *Simu) MapDefinition() api.MapDefinition {
+	return buildMapDefinition(simu.carte)
+}
+
+// Boucle de simulation
 func (simu *Simu) Run(ctx context.Context, maxTicks int) {
 	// Création des agents
 	fmt.Println("Log: Création des agents")
@@ -105,5 +142,48 @@ func (simu *Simu) Run(ctx context.Context, maxTicks int) {
 		}
 
 		fmt.Printf("Fin du tick %d\n", tick)
+		// publier le snapshot du tick terminé
+		snap := simu.buildSnapshot(int64(tick), api.StatusRunning)
+		simu.publishSnapshot(snap)
+	}
+
+	// dernier snapshot avec status completed
+	final := simu.buildSnapshot(int64(maxTicks), api.StatusCompleted)
+	simu.publishSnapshot(final)
+	fmt.Println("Log: Simulation terminée, snapshot final publié")
+	close(simu.snapshots)
+}
+
+// conversion contrat API
+
+// convertit la carte en api.MapDefinition
+// comme demandé par Arthur, les IDs deviennent des chaînes
+func buildMapDefinition(carte environment.Map) api.MapDefinition {
+	nodes := make([]api.MapNode, 0, carte.NodeCount())
+	for _, n := range carte.AllNodes() {
+		pos := n.Position()
+		nodes = append(nodes, api.MapNode{
+			ID: fmt.Sprintf("node-%d", n.ID()),
+			X:  pos.X,
+			Y:  pos.Y,
+		})
+	}
+
+	allEdges := carte.AllEdges()
+	edges := make([]api.MapEdge, 0, len(allEdges))
+	for i, e := range allEdges {
+		edges = append(edges, api.MapEdge{
+			ID:         fmt.Sprintf("edge-%d", i),
+			FromNodeID: fmt.Sprintf("node-%d", e.From()),
+			ToNodeID:   fmt.Sprintf("node-%d", e.To()),
+			LengthKm:   e.Length() / 1000, // e.Length() donne des mètres
+			Directed:   false,
+		})
+	}
+
+	return api.MapDefinition{
+		Version: "v1",
+		Nodes:   nodes,
+		Edges:   edges,
 	}
 }
