@@ -6,6 +6,7 @@ import (
 	"math/rand"
 	"sync"
 
+	"github.com/dslaskibert/ia04-projet-sma/agent/powergrid"
 	"github.com/dslaskibert/ia04-projet-sma/messages"
 	"github.com/dslaskibert/ia04-projet-sma/types"
 )
@@ -44,8 +45,14 @@ type Station struct {
 	revenue types.Cost
 	inbox   chan any
 
-	basePrice types.Price
-	pricing   PricingParams
+	basePrice   types.Price
+	pricing     PricingParams
+	priceFactor float64 // tatonnement : prix / prix de base (voir pricing.go)
+
+	// réseau électrique (nil = pas de réseau : toute la puissance, prix de base fixe)
+	grid       *powergrid.Grid
+	margin     types.Price // marge au-dessus du prix de gros
+	powerRatio float64     // part de la puissance nominale accordée par le réseau pour ce tour
 
 	failureProb   float64
 	repairMinutes int
@@ -103,12 +110,14 @@ func NewStation(id types.StationID, node types.NodeID, nbPumps int, powerKW floa
 		pumps[i].PowerKW = powerKW
 	}
 	return &Station{
-		id:        id,
-		node:      node,
-		pumps:     pumps,
-		price:     price,
-		basePrice: price,
-		inbox:     make(chan any, inboxSize),
+		id:          id,
+		node:        node,
+		pumps:       pumps,
+		price:       price,
+		basePrice:   price,
+		priceFactor: 1,
+		powerRatio:  1,
+		inbox:       make(chan any, inboxSize),
 	}
 }
 
@@ -204,8 +213,9 @@ func (s *Station) stopCharge(carID types.CarID, t types.SimTime) {
 
 func (s *Station) estimateWait(pos int) int {
 	var free []float64  // pour chaque borne utilisable : dans combien de minutes elle est libre
-	var power []float64 // et sa puissance
+	var power []float64 // et sa puissance (celle que le réseau accorde en ce moment)
 	for _, p := range s.pumps {
+		kW := p.PowerKW * s.powerRatio
 		minutes := 0.0
 		switch {
 		case p.Broken && p.repairLeft == 0:
@@ -213,10 +223,10 @@ func (s *Station) estimateWait(pos int) int {
 		case p.Broken:
 			minutes = float64(p.repairLeft) // libre quand elle sera réparée
 		case p.Car != nil:
-			minutes = p.Car.neededKWh / p.PowerKW * 60
+			minutes = p.Car.neededKWh / kW * 60
 		}
 		free = append(free, minutes)
-		power = append(power, p.PowerKW)
+		power = append(power, kW)
 	}
 	if len(free) == 0 {
 		return -1
@@ -245,13 +255,15 @@ func (s *Station) step(now types.SimTime) []messages.ChargeFinishedMessage {
 	// 0. Pannes et réparations
 	s.breakAndRepair(now)
 
-	// 1. Recharger les voitures branchées
+	// 1. Recharger les voitures branchées, avec la part de puissance accordée par le réseau
+	var requestedKW, usedKW float64
 	for i := range s.pumps {
 		p := &s.pumps[i]
 		if p.Broken || p.Car == nil {
 			continue
 		}
-		energy := p.PowerKW / 60 // kWh donnés en 1 minute
+		energy := p.PowerKW * s.powerRatio / 60 // kWh donnés en 1 minute
+		requestedKW += p.PowerKW
 		if energy > p.Car.neededKWh {
 			energy = p.Car.neededKWh
 		}
@@ -261,6 +273,7 @@ func (s *Station) step(now types.SimTime) []messages.ChargeFinishedMessage {
 		p.Car.cost += s.cost(energy)
 		s.revenue += s.cost(energy)
 		s.energySold += energy
+		usedKW += energy * 60
 
 		if p.Car.neededKWh <= 1e-9 {
 			finished = append(finished, s.finishCharge(i))
@@ -282,8 +295,9 @@ func (s *Station) step(now types.SimTime) []messages.ChargeFinishedMessage {
 		}
 	}
 
-	// 3. Nouveau prix
-	s.updatePrice()
+	// 3. Bilan au réseau électrique, puis nouveau prix
+	s.reportToGrid(now, requestedKW, usedKW)
+	s.updatePrice(now)
 
 	// 4. Prévenir les voitures dont la position a changé pendant ce tour
 	s.sendPositions()

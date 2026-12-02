@@ -26,17 +26,22 @@ func (s *Station) Start(ctx context.Context, tickIn <-chan types.SimTime, doneOu
 			return
 		case now := <-tickIn: // un nouveau tour commence
 			s.mu.Lock()
+			s.startTurn(now)
 			s.receiveMessages(now)
 			finished := s.step(now)
-			free, queued, price := s.freePumps(), len(s.queue), s.price
+			free, queued, price, ratio := s.freePumps(), len(s.queue), s.price, s.powerRatio
 			s.mu.Unlock()
 
 			for _, d := range finished {
 				fmt.Printf("[%s] tour %d : voiture %d rechargée (%.1f kWh, %.2f €)\n",
 					s.Name(), now, d.CarID, d.EnergyGiven, float64(d.Cost))
 			}
-			fmt.Printf("[%s] tour %d : %d/%d bornes libres, %d en file, prix %.2f €/kWh\n",
-				s.Name(), now, free, len(s.pumps), queued, float64(price))
+			reseau := ""
+			if ratio < 1 {
+				reseau = fmt.Sprintf(", réseau saturé : bornes à %.0f %%", ratio*100)
+			}
+			fmt.Printf("[%s] tour %d : %d/%d bornes libres, %d en file, prix %.2f €/kWh%s\n",
+				s.Name(), now, free, len(s.pumps), queued, float64(price), reseau)
 			doneOut <- struct{}{} // "j'ai fini mon tour"
 		}
 	}

@@ -7,12 +7,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dslaskibert/ia04-projet-sma/agent/powergrid"
 	"github.com/dslaskibert/ia04-projet-sma/messages"
 	"github.com/dslaskibert/ia04-projet-sma/types"
 )
 
 // tour : fait faire un tour à la station "à la main", comme le ferait Start
 func tour(s *Station, t types.SimTime) []messages.ChargeFinishedMessage {
+	s.startTurn(t)
 	s.receiveMessages(t)
 	return s.step(t)
 }
@@ -569,4 +571,158 @@ func TestSnapshotPendantLeTour(t *testing.T) {
 	}
 	close(stop)
 	<-lecteurFini
+}
+
+// Réseau électrique saturé : 25 kW pour une borne de 50 kW.
+// Au tour 1 le réseau ne sait encore rien (100 %), à partir du tour 2 la borne est à 50 %.
+// 10 kWh : 0,83 kWh au tour 1 puis 0,42 kWh par tour -> finie au tour 23.
+func TestReseauSature(t *testing.T) {
+	g := powergrid.New(powergrid.Params{CapacityKW: 25, NormalPrice: 0.10})
+	s := NewStation(1, 0, 1, 50, 0.30)
+	s.SetGrid(g, 0.20) // prix de base = 0,10 + 0,20 = 0,30
+	reply := make(chan messages.StationReply, 2)
+	reply2 := make(chan messages.StationReply, 2)
+
+	s.Inbox() <- arrivee(1, 10, reply)
+	tour(s, 1)
+	reponses(reply)
+
+	// la 2e voiture arrive au tour 2 : il reste 9,17 kWh à 25 kW = 22 minutes
+	s.Inbox() <- arrivee(2, 5, reply2)
+	tour(s, 2)
+	rep := reponses(reply2)
+	if len(rep) != 1 {
+		t.Fatalf("la 2e voiture devrait recevoir sa position, reçu %d messages", len(rep))
+	}
+	if m, ok := rep[0].(messages.QueuePositionMessage); !ok || m.Position != 1 || m.EstimatedWaitTicks != 22 {
+		t.Errorf("message = %+v, attendu position 1 et 22 tours d'attente (borne à 50 %%)", rep[0])
+	}
+	if st := g.State(); st.PowerRatio != 0.5 || st.RequestedPowerKW != 50 || !presque(st.UsedPowerKW, 25) {
+		t.Errorf("réseau au tour 2 = %+v, attendu part 0,5, 50 kW demandés, 25 kW utilisés", st)
+	}
+
+	fin := 0
+	for tick := 3; tick <= 40 && fin == 0; tick++ {
+		tour(s, types.SimTime(tick))
+		for _, r := range reponses(reply) {
+			if m, ok := r.(messages.ChargeFinishedMessage); ok {
+				fin = tick
+				if !presque(m.EnergyGiven, 10) || !presque(float64(m.Cost), 3) {
+					t.Errorf("bilan = %+v, attendu 10 kWh et 3 €", m)
+				}
+			}
+		}
+	}
+	if fin != 23 {
+		t.Errorf("recharge finie au tour %d, attendu 23", fin)
+	}
+	if st := g.State(); !presque(st.TotalEnergyKWh, s.Snapshot().EnergySoldKWh) {
+		t.Errorf("énergie fournie par le réseau %.4f kWh, vendue par la station %.4f kWh",
+			st.TotalEnergyKWh, s.Snapshot().EnergySoldKWh)
+	}
+}
+
+// tarifs de test : pointe de 8h à 9h (0,20), normal sinon (0,12), simu qui commence à 8h
+func reseau8h() *powergrid.Grid {
+	return powergrid.New(powergrid.Params{
+		StartHour:   8,
+		NormalPrice: 0.12,
+		PeakPrice:   0.20,
+		PeakHours:   [][2]int{{8, 9}},
+	})
+}
+
+// Prix fixe avec le réseau : prix de gros + marge, il baisse à 9h (tour 61).
+// Chaque minute est payée au prix du moment.
+func TestPrixSuitLeReseau(t *testing.T) {
+	s := NewStation(1, 0, 1, 50, 0.30)
+	s.SetGrid(reseau8h(), 0.25)
+	if !presque(float64(s.Snapshot().Price), 0.45) {
+		t.Fatalf("prix de départ = %.2f, attendu 0,20 + 0,25 = 0,45", float64(s.Snapshot().Price))
+	}
+
+	// une voiture qui charge 2 minutes : à 8h59 (tour 60) puis à 9h00 (tour 61)
+	reply := make(chan messages.StationReply, 2)
+	for tick := 1; tick <= 59; tick++ {
+		tour(s, types.SimTime(tick))
+	}
+	if !presque(float64(s.Snapshot().Price), 0.45) {
+		t.Errorf("prix pour 8h59 = %.2f, attendu 0,45", float64(s.Snapshot().Price))
+	}
+	s.Inbox() <- arrivee(1, 50.0/60*2, reply)
+	tour(s, 60)
+	if !presque(float64(s.Snapshot().Price), 0.37) {
+		t.Errorf("prix pour 9h00 = %.2f, attendu 0,12 + 0,25 = 0,37", float64(s.Snapshot().Price))
+	}
+	tour(s, 61)
+	for _, r := range reponses(reply) {
+		if m, ok := r.(messages.ChargeFinishedMessage); ok {
+			if want := 50.0 / 60 * (0.45 + 0.37); !presque(float64(m.Cost), want) {
+				t.Errorf("coût = %.4f €, attendu %.4f € (une minute à 0,45, une à 0,37)", float64(m.Cost), want)
+			}
+			return
+		}
+	}
+	t.Errorf("la recharge aurait dû finir au tour 61")
+}
+
+// Tâtonnement avec le réseau : le rapport prix / prix de base s'ajuste avec la charge,
+// et le prix suit le prix de gros quand il change.
+func TestTatonnementAvecReseau(t *testing.T) {
+	s := NewStation(1, 0, 1, 50, 0.30)
+	s.SetPricing(PricingParams{Policy: PricingTatonnement, AdjustSpeed: 0.001, TargetOccupancy: 0.8,
+		MinPrice: 0.15, MaxPrice: 0.60})
+	s.SetGrid(reseau8h(), 0.25)
+
+	// station vide : charge 0, le rapport est multiplié par 1 - 0,001 x 0,8 à chaque tour
+	for tick := 1; tick <= 59; tick++ {
+		tour(s, types.SimTime(tick))
+	}
+	if want := 0.45 * math.Pow(0.9992, 59); !presque(float64(s.Snapshot().Price), want) {
+		t.Errorf("prix pour 8h59 = %.5f, attendu %.5f", float64(s.Snapshot().Price), want)
+	}
+	tour(s, 60)
+	if want := 0.37 * math.Pow(0.9992, 60); !presque(float64(s.Snapshot().Price), want) {
+		t.Errorf("prix pour 9h00 = %.5f, attendu %.5f (suit le prix de gros)", float64(s.Snapshot().Price), want)
+	}
+}
+
+// Deux stations dans leurs goroutines sur le même réseau (à lancer avec -race) :
+// 50 kW pour deux bornes de 50 kW, chacune a 50 % à partir du tour 2.
+func TestDeuxStationsSurLeReseau(t *testing.T) {
+	g := powergrid.New(powergrid.Params{CapacityKW: 50, NormalPrice: 0.10})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	var stations []*Station
+	var ticks []chan types.SimTime
+	done := make(chan struct{})
+	for id := 1; id <= 2; id++ {
+		s := NewStation(types.StationID(id), 0, 1, 50, 0.30)
+		s.SetGrid(g, 0.20)
+		s.Inbox() <- arrivee(types.CarID(id), 40, nil)
+		tickIn := make(chan types.SimTime)
+		go s.Start(ctx, tickIn, done)
+		stations = append(stations, s)
+		ticks = append(ticks, tickIn)
+	}
+
+	for tick := 1; tick <= 30; tick++ {
+		for _, tickIn := range ticks {
+			tickIn <- types.SimTime(tick)
+		}
+		for range ticks {
+			<-done
+		}
+	}
+
+	want := 50.0/60 + 29*25.0/60 // tour 1 à 100 %, puis 29 tours à 50 %
+	for _, s := range stations {
+		if e := s.Snapshot().EnergySoldKWh; !presque(e, want) {
+			t.Errorf("station %d : %.4f kWh vendus, attendu %.4f", s.ID(), e, want)
+		}
+	}
+	if st := g.State(); st.Tick != 30 || st.PowerRatio != 0.5 || !presque(st.UsedPowerKW, 50) || !presque(st.TotalEnergyKWh, 2*want) {
+		t.Errorf("réseau = %+v, attendu tour 30, part 0,5, 50 kW utilisés, %.4f kWh au total", st, 2*want)
+	}
 }
