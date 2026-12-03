@@ -37,6 +37,7 @@ type rawEdge struct {
 	From    int     `json:"from"`
 	To      int     `json:"to"`
 	LengthM float64 `json:"length_m"`
+	OneWay  bool    `json:"oneway,omitempty"`
 	Name    string  `json:"name,omitempty"`
 }
 
@@ -64,6 +65,7 @@ func (n *compiegneNode) IsStation() bool {
 type compiegneEdge struct {
 	from, to types.NodeID
 	length   float64
+	oneWay   bool
 }
 
 func (e *compiegneEdge) From() types.NodeID {
@@ -76,6 +78,10 @@ func (e *compiegneEdge) To() types.NodeID {
 
 func (e *compiegneEdge) Length() float64 {
 	return e.length
+}
+
+func (e *compiegneEdge) IsOneWay() bool {
+	return e.oneWay
 }
 
 // CompiegneMap
@@ -125,8 +131,7 @@ func NewCompiegneMap(jsonPath string, stationLatLons [][2]float64) (*CompiegneMa
 		}
 	}
 
-	// Liste d'adjacence bidirectionnelle (notre converter stocke les arêtes
-	// une seule fois avec from < to, on dédouble à l'exécution).
+	// Liste d'adjacence : pour chaque arête du JSON, on ajoute dans le sens From vers To, et aussi To vers From si l'arête n'est pas en sens unique
 	adjacency := make([][]*compiegneEdge, nNodes)
 	for _, e := range raw.Edges {
 		if e.From < 0 || e.From >= nNodes || e.To < 0 || e.To >= nNodes {
@@ -136,12 +141,16 @@ func NewCompiegneMap(jsonPath string, stationLatLons [][2]float64) (*CompiegneMa
 			from:   types.NodeID(e.From),
 			to:     types.NodeID(e.To),
 			length: e.LengthM,
+			oneWay: e.OneWay,
 		})
-		adjacency[e.To] = append(adjacency[e.To], &compiegneEdge{
-			from:   types.NodeID(e.To),
-			to:     types.NodeID(e.From),
-			length: e.LengthM,
-		})
+		if !e.OneWay {
+			adjacency[e.To] = append(adjacency[e.To], &compiegneEdge{
+				from:   types.NodeID(e.To),
+				to:     types.NodeID(e.From),
+				length: e.LengthM,
+				oneWay: false,
+			})
+		}
 	}
 
 	m := &CompiegneMap{nodes: nodes, adjacency: adjacency}
@@ -290,6 +299,7 @@ func (m *CompiegneMap) ShortestPath(from types.NodeID, to types.NodeID) ([]types
 			break
 		}
 
+		// Dijkstra ne regarde que les arêtes sortantes : les sens uniques sont donc respectés automatiquement (pas de retour arrière possible)
 		for _, edge := range m.adjacency[uIndex] {
 			v := edge.To()
 			vIndex := int(v)
@@ -348,11 +358,16 @@ func (m *CompiegneMap) AllNodes() []environment.Node {
 	return result
 }
 
+// AllEdges retourne chaque arête une seule fois :
+// - arête bidirectionnelle : la représentation canonique (from < to)
+// - arête en sens unique : telle quelle (elle n'a pas de doublon dans l'adjacency)
 func (m *CompiegneMap) AllEdges() []environment.Edge {
 	edges := make([]environment.Edge, 0)
 	for i := range m.adjacency {
 		for _, e := range m.adjacency[i] {
-			if e.From() < e.To() {
+			if e.oneWay {
+				edges = append(edges, e)
+			} else if e.From() < e.To() {
 				edges = append(edges, e)
 			}
 		}
