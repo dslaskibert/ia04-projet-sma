@@ -1,5 +1,5 @@
 // Package main : convertisseur de données OSM brutes vers un format simplifié
-// de graphe nœuds+arêtes utilisable par la simulation.
+// de graphe noeuds+arêtes utilisable par la simulation.
 //
 // Lecture : data/compiegne_raw.json (sortie Overpass en JSON OSM)
 // Écriture : data/compiegne.json (notre format simplifié)
@@ -14,6 +14,7 @@ import (
 	"log"
 	"math"
 	"os"
+	"sort"
 )
 
 // --- Types d'entrée (format Overpass OSM JSON) ---
@@ -44,6 +45,7 @@ type MapEdge struct {
 	From    int     `json:"from"`
 	To      int     `json:"to"`
 	LengthM float64 `json:"length_m"`
+	OneWay  bool    `json:"oneway,omitempty"` // true = arête uniquement de From à To
 	Name    string  `json:"name,omitempty"`
 }
 
@@ -63,6 +65,21 @@ func haversine(lat1, lon1, lat2, lon2 float64) float64 {
 		math.Cos(toRad(lat1))*math.Cos(toRad(lat2))*math.Sin(dLon/2)*math.Sin(dLon/2)
 	c := 2 * math.Atan2(math.Sqrt(a), math.Sqrt(1-a))
 	return earthRadiusM * c
+}
+
+// Interprète le tag oneway d'une route OSM, traite aussi les ronds-points junction=roundabout (convention OSM)
+// Retourne (isOneway, reverse) reverse=true signifie que le sens de circulation est l'inverse de l'ordre des noeuds
+func parseOneway(tags map[string]string) (bool, bool) {
+	switch tags["oneway"] {
+	case "yes", "true", "1":
+		return true, false
+	case "-1", "reverse":
+		return true, true
+	}
+	if tags["junction"] == "roundabout" || tags["junction"] == "circular" {
+		return true, false
+	}
+	return false, false
 }
 
 func main() {
@@ -86,7 +103,7 @@ func main() {
 		log.Fatalf("Parse JSON: %v", err)
 	}
 
-	// Séparation : d'un côté les nœuds (avec leurs coordonnées), de l'autre les ways
+	// Séparation : d'un côté les noeuds (avec leurs coordonnées), de l'autre les ways
 	osmNodes := make(map[int64]OSMElement)
 	var ways []OSMElement
 	for _, el := range osm.Elements {
@@ -99,10 +116,12 @@ func main() {
 			}
 		}
 	}
-	fmt.Printf("OSM parsé : %d nœuds, %d chemins valides\n", len(osmNodes), len(ways))
+	// Tri des ways par ID OSM pour avoir le déterministe
+	sort.Slice(ways, func(i, j int) bool { return ways[i].ID < ways[j].ID })
+	fmt.Printf("OSM parsé : %d noeuds, %d chemins valides\n", len(osmNodes), len(ways))
 
-	// Identification des nœuds vraiment référencés par au moins un way qu'on garde.
-	// Un nœud OSM orphelin (pas référencé) est inutile pour notre simu.
+	// Identification des noeuds vraiment référencés par au moins un way qu'on garde.
+	// Un noeud OSM orphelin (pas référencé) est inutile pour notre simu.
 	usedOSMNodes := make(map[int64]bool)
 	for _, way := range ways {
 		for _, nid := range way.Nodes {
@@ -110,14 +129,21 @@ func main() {
 		}
 	}
 
+	// Tri des OSM IDs utilisés pour numérotage déterministe (map Go ordre aléatoire)
+	sortedOSMIDs := make([]int64, 0, len(usedOSMNodes))
+	for id := range usedOSMNodes {
+		sortedOSMIDs = append(sortedOSMIDs, id)
+	}
+	sort.Slice(sortedOSMIDs, func(i, j int) bool { return sortedOSMIDs[i] < sortedOSMIDs[j] })
+
 	// Renumérotation : OSM ID (int64, gros chiffres) -> ID interne séquentiel (0, 1, 2, ...)
 	// Avantages : IDs contigus pour indexer des slices, plus compact, lisible.
 	osmToLocal := make(map[int64]int)
 	var nodes []MapNode
-	for osmID := range usedOSMNodes {
+	for _, osmID := range sortedOSMIDs {
 		osmNode, ok := osmNodes[osmID]
 		if !ok {
-			// Ref vers un nœud qu'on n'a pas récupéré (coupure au bord de la bbox)
+			// Ref vers un noeud qu'on n'a pas récupéré (coupure au bord de la bbox)
 			continue
 		}
 		localID := len(nodes)
@@ -129,50 +155,91 @@ func main() {
 			Lon:   osmNode.Lon,
 		})
 	}
-	fmt.Printf("Nœuds retenus (avec coordonnées valides) : %d\n", len(nodes))
+	fmt.Printf("Noeuds retenus (avec coordonnées valides) : %d\n", len(nodes))
 
-	// Construction des arêtes à partir des ways.
-	// Chaque way est une séquence de nœuds : on crée une arête entre chaque paire consécutive.
-	// Dédup : la clé [min, max] évite de stocker la même arête deux fois quand deux ways
-	// se chevauchent (très fréquent aux intersections).
-	edgeSet := make(map[[2]int]MapEdge)
+	// Agrégation par paire non-ordonnée, on recense pour chaque paire a,b
+	// si on a vu la direction a→b (forward), b→a (backward) et/ou bidirectionnel
+	type pairInfo struct {
+		hasForward  bool
+		hasBackward bool
+		hasBi       bool
+		length      float64
+		name        string
+	}
+	pairs := make(map[[2]int]*pairInfo)
+
+	reverseInt64 := func(in []int64) []int64 {
+		out := make([]int64, len(in))
+		for i, v := range in {
+			out[len(in)-1-i] = v
+		}
+		return out
+	}
+
 	for _, way := range ways {
 		name := way.Tags["name"]
-		for i := 0; i < len(way.Nodes)-1; i++ {
-			from, ok1 := osmToLocal[way.Nodes[i]]
-			to, ok2 := osmToLocal[way.Nodes[i+1]]
-			if !ok1 || !ok2 {
+		isOneway, reverse := parseOneway(way.Tags)
+		wayNodes := way.Nodes
+		if reverse {
+			wayNodes = reverseInt64(wayNodes)
+		}
+		for i := 0; i < len(wayNodes)-1; i++ {
+			from, ok1 := osmToLocal[wayNodes[i]]
+			to, ok2 := osmToLocal[wayNodes[i+1]]
+			if !ok1 || !ok2 || from == to {
 				continue
 			}
-			if from == to {
-				continue // auto-boucle, rare mais possible sur certaines données OSM
-			}
-			// Clé normalisée pour que (A, B) et (B, A) soient la même arête
 			a, b := from, to
 			if a > b {
 				a, b = b, a
 			}
 			key := [2]int{a, b}
-			if _, exists := edgeSet[key]; exists {
-				continue
+			p, ok := pairs[key]
+			if !ok {
+				p = &pairInfo{
+					length: haversine(nodes[a].Lat, nodes[a].Lon, nodes[b].Lat, nodes[b].Lon),
+					name:   name,
+				}
+				pairs[key] = p
 			}
-			edgeSet[key] = MapEdge{
-				From:    a,
-				To:      b,
-				LengthM: haversine(nodes[a].Lat, nodes[a].Lon, nodes[b].Lat, nodes[b].Lon),
-				Name:    name,
+			if isOneway {
+				if from == a {
+					p.hasForward = true
+				} else {
+					p.hasBackward = true
+				}
+			} else {
+				p.hasBi = true
 			}
 		}
 	}
 
-	edges := make([]MapEdge, 0, len(edgeSet))
-	for _, e := range edgeSet {
-		edges = append(edges, e)
+	// Décision par paire : bidirectionnel l'emporte, et deux sens uniques opposés équivalent à un bidirectionnel
+	edges := make([]MapEdge, 0, len(pairs))
+	for key, p := range pairs {
+		a, b := key[0], key[1]
+		switch {
+		case p.hasBi, p.hasForward && p.hasBackward:
+			edges = append(edges, MapEdge{From: a, To: b, LengthM: p.length, OneWay: false, Name: p.name})
+		case p.hasForward:
+			edges = append(edges, MapEdge{From: a, To: b, LengthM: p.length, OneWay: true, Name: p.name})
+		case p.hasBackward:
+			edges = append(edges, MapEdge{From: b, To: a, LengthM: p.length, OneWay: true, Name: p.name})
+		}
 	}
+
+	// Tri des arêtes pour déterminisme
+	sort.Slice(edges, func(i, j int) bool {
+		if edges[i].From != edges[j].From {
+			return edges[i].From < edges[j].From
+		}
+		return edges[i].To < edges[j].To
+	})
 
 	// Stats pour vérifier que ça a l'air correct
 	var totalLenM float64
 	var minLen, maxLen float64 = math.Inf(1), 0
+	var nOneway int
 	for _, e := range edges {
 		totalLenM += e.LengthM
 		if e.LengthM < minLen {
@@ -181,11 +248,42 @@ func main() {
 		if e.LengthM > maxLen {
 			maxLen = e.LengthM
 		}
+		if e.OneWay {
+			nOneway++
+		}
 	}
-	fmt.Printf("Arêtes créées (dédupliquées) : %d\n", len(edges))
-	fmt.Printf("Longueur totale du réseau : %.2f km\n", totalLenM/1000)
-	fmt.Printf("Longueur moyenne par arête : %.1f m\n", totalLenM/float64(len(edges)))
-	fmt.Printf("Longueur min/max : %.1f m / %.1f m\n", minLen, maxLen)
+	fmt.Printf("Arêtes créées : %d (dont %d en sens unique)\n", len(edges), nOneway)
+	fmt.Printf("Longueur totale : %.2f km, moyenne %.1f m, min/max %.1f / %.1f m\n",
+		totalLenM/1000, totalLenM/float64(len(edges)), minLen, maxLen)
+
+	// Vérification de connectivité : BFS depuis le noeud 0 en respectant les sens.
+	adj := make([][]int, len(nodes))
+	for _, e := range edges {
+		adj[e.From] = append(adj[e.From], e.To)
+		if !e.OneWay {
+			adj[e.To] = append(adj[e.To], e.From)
+		}
+	}
+	visited := make([]bool, len(nodes))
+	queue := []int{0}
+	visited[0] = true
+	reachable := 1
+	for len(queue) > 0 {
+		u := queue[0]
+		queue = queue[1:]
+		for _, v := range adj[u] {
+			if !visited[v] {
+				visited[v] = true
+				reachable++
+				queue = append(queue, v)
+			}
+		}
+	}
+	coverage := float64(reachable) * 100 / float64(len(nodes))
+	fmt.Printf("Connectivité depuis noeud 0 : %d/%d atteints (%.1f%%)\n", reachable, len(nodes), coverage)
+	if coverage < 80 {
+		fmt.Printf("Connectivité faible ! Un sens unique a peut-être créé une poche inaccessible.\n")
+	}
 
 	// Sérialisation + écriture
 	out := MapData{Nodes: nodes, Edges: edges}
