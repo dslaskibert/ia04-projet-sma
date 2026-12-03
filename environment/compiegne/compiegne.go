@@ -87,8 +87,12 @@ func (e *compiegneEdge) IsOneWay() bool {
 // CompiegneMap
 type CompiegneMap struct {
 	nodes     []compiegneNode
-	adjacency [][]*compiegneEdge // adjacency[nodeID] : arêtes sortantes
+	adjacency [][]*compiegneEdge
 	stations  []types.NodeID
+
+	// IDs des noeuds dans la plus grosse composante fortement connexe ("zone circulable" où toute origine/destination est atteignable dans les deux sens)
+	// Les origines/destinations des voitures sont tirées ici pour éviter les blocages dans les culs-de-sac à sens unique.
+	mainSCC []types.NodeID
 }
 
 // Codée avec l'IA, NewCompiegneMap charge le graphe depuis jsonPath et place les stations
@@ -131,7 +135,7 @@ func NewCompiegneMap(jsonPath string, stationLatLons [][2]float64) (*CompiegneMa
 		}
 	}
 
-	// Liste d'adjacence : pour chaque arête du JSON, on ajoute dans le sens From vers To, et aussi To vers From si l'arête n'est pas en sens unique
+	// Adjacence : toujours From vers To, mais To vers From seulement si l'arête n'est pas en sens unique
 	adjacency := make([][]*compiegneEdge, nNodes)
 	for _, e := range raw.Edges {
 		if e.From < 0 || e.From >= nNodes || e.To < 0 || e.To >= nNodes {
@@ -155,7 +159,12 @@ func NewCompiegneMap(jsonPath string, stationLatLons [][2]float64) (*CompiegneMa
 
 	m := &CompiegneMap{nodes: nodes, adjacency: adjacency}
 
-	// Snap des positions GPS des stations sur le noeud le plus proche.
+	// Précalcul de la SCC principale (zone circulable sans blocage)
+	m.mainSCC = m.computeMainSCC()
+	fmt.Printf("CompiegneMap : SCC principale = %d/%d noeuds (%.1f%%)\n",
+		len(m.mainSCC), len(m.nodes), float64(len(m.mainSCC))*100/float64(len(m.nodes)))
+
+	// Snap des stations sur le noeud GPS le plus proche
 	stations := make([]types.NodeID, 0, len(stationLatLons))
 	for _, latLon := range stationLatLons {
 		nearest := m.nearestNodeByGPS(latLon[0], latLon[1])
@@ -167,8 +176,71 @@ func NewCompiegneMap(jsonPath string, stationLatLons [][2]float64) (*CompiegneMa
 	return m, nil
 }
 
-// project : projection équirectangulaire simple
-// Suffisante dans un rayon de quelques km autour du centre.
+// trouve la plus grosse composante fortement connexe du graphe en testant quelques noeuds "ancres" uniformément répartis
+// Pour chacun on calcule SCC(v) = {u : v peut atteindre u ET u peut atteindre v} via BFS forward + BFS backward, et on garde la plus grosse
+// Sur un réseau routier typique, dès le 1er ou 2e ancre on tombe sur la SCC principale.
+func (m *CompiegneMap) computeMainSCC() []types.NodeID {
+	n := len(m.nodes)
+	if n == 0 {
+		return nil
+	}
+
+	// Graphe transposé (adjacence inverse), construit une fois
+	reverseAdj := make([][]int, n)
+	for u := 0; u < n; u++ {
+		for _, e := range m.adjacency[u] {
+			v := int(e.To())
+			reverseAdj[v] = append(reverseAdj[v], u)
+		}
+	}
+
+	// 5 ancres uniformément réparties
+	anchors := []int{0, n / 4, n / 2, 3 * n / 4, n - 1}
+	bestSCC := []types.NodeID{}
+	for _, start := range anchors {
+		if start < 0 || start >= n {
+			continue
+		}
+		forward := make([]bool, n)
+		queue := []int{start}
+		forward[start] = true
+		for len(queue) > 0 {
+			u := queue[0]
+			queue = queue[1:]
+			for _, e := range m.adjacency[u] {
+				v := int(e.To())
+				if !forward[v] {
+					forward[v] = true
+					queue = append(queue, v)
+				}
+			}
+		}
+		backward := make([]bool, n)
+		queue = []int{start}
+		backward[start] = true
+		for len(queue) > 0 {
+			u := queue[0]
+			queue = queue[1:]
+			for _, v := range reverseAdj[u] {
+				if !backward[v] {
+					backward[v] = true
+					queue = append(queue, v)
+				}
+			}
+		}
+		scc := make([]types.NodeID, 0, n)
+		for i := 0; i < n; i++ {
+			if forward[i] && backward[i] {
+				scc = append(scc, types.NodeID(i))
+			}
+		}
+		if len(scc) > len(bestSCC) {
+			bestSCC = scc
+		}
+	}
+	return bestSCC
+}
+
 func project(lat, lon, lat0, lon0 float64) (x, y float64) {
 	const earthRadiusM = 6371000.0
 	const degToRad = math.Pi / 180
@@ -338,16 +410,23 @@ func (m *CompiegneMap) ShortestPath(from types.NodeID, to types.NodeID) ([]types
 	return path, distances[int(to)], nil
 }
 
+// pioche uniquement dans la SCC principale pour garantir que toute destination est atteignable depuis toute origine
+// pour éviter les voitures coincées dans des culs-de-sac à sens unique
 func (m *CompiegneMap) RandomOriginDestination(rng *rand.Rand) (origin types.NodeID, destination types.NodeID) {
-	if len(m.nodes) < 2 {
-		return 0, 0
+	pool := m.mainSCC
+	if len(pool) < 2 {
+		// Fallback défensif : si on n'a pas de SCC exploitable, on retombe sur tous les noeuds
+		pool = make([]types.NodeID, len(m.nodes))
+		for i := range m.nodes {
+			pool[i] = types.NodeID(i)
+		}
 	}
-	start := rng.Intn(len(m.nodes))
-	finish := rng.Intn(len(m.nodes))
+	start := pool[rng.Intn(len(pool))]
+	finish := pool[rng.Intn(len(pool))]
 	for finish == start {
-		finish = rng.Intn(len(m.nodes))
+		finish = pool[rng.Intn(len(pool))]
 	}
-	return types.NodeID(start), types.NodeID(finish)
+	return start, finish
 }
 
 func (m *CompiegneMap) AllNodes() []environment.Node {
