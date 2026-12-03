@@ -67,7 +67,7 @@ func haversine(lat1, lon1, lat2, lon2 float64) float64 {
 	return earthRadiusM * c
 }
 
-// Interprète le tag oneway d'une route OSM
+// Interprète le tag oneway d'une route OSM, traite aussi les ronds-points junction=roundabout (convention OSM)
 // Retourne (isOneway, reverse) reverse=true signifie que le sens de circulation est l'inverse de l'ordre des noeuds
 func parseOneway(tags map[string]string) (bool, bool) {
 	switch tags["oneway"] {
@@ -75,9 +75,11 @@ func parseOneway(tags map[string]string) (bool, bool) {
 		return true, false
 	case "-1", "reverse":
 		return true, true
-	default:
-		return false, false
 	}
+	if tags["junction"] == "roundabout" || tags["junction"] == "circular" {
+		return true, false
+	}
+	return false, false
 }
 
 func main() {
@@ -138,7 +140,7 @@ func main() {
 	// Avantages : IDs contigus pour indexer des slices, plus compact, lisible.
 	osmToLocal := make(map[int64]int)
 	var nodes []MapNode
-	for osmID := range usedOSMNodes {
+	for _, osmID := range sortedOSMIDs {
 		osmNode, ok := osmNodes[osmID]
 		if !ok {
 			// Ref vers un noeud qu'on n'a pas récupéré (coupure au bord de la bbox)

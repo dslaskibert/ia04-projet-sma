@@ -167,7 +167,7 @@ func NewCompiegneMap(jsonPath string, stationLatLons [][2]float64) (*CompiegneMa
 	// Snap des stations sur le noeud GPS le plus proche
 	stations := make([]types.NodeID, 0, len(stationLatLons))
 	for _, latLon := range stationLatLons {
-		nearest := m.nearestNodeByGPS(latLon[0], latLon[1])
+		nearest := m.nearestNodeByGPSInSCC(latLon[0], latLon[1])
 		m.nodes[nearest].isStation = true
 		stations = append(stations, types.NodeID(nearest))
 	}
@@ -259,6 +259,25 @@ func (m *CompiegneMap) nearestNodeByGPS(lat, lon float64) int {
 			bestDist = d
 			bestID = i
 		}
+	}
+	return bestID
+}
+
+// cherche le noeud le plus proche d'une position GPS, restreint à la SCC principale
+// garantit que les stations sont toujours dans une zone circulable
+func (m *CompiegneMap) nearestNodeByGPSInSCC(lat, lon float64) int {
+	bestID := -1
+	bestDist := math.Inf(1)
+	for _, id := range m.mainSCC {
+		i := int(id)
+		d := haversineM(m.nodes[i].lat, m.nodes[i].lon, lat, lon)
+		if d < bestDist {
+			bestDist = d
+			bestID = i
+		}
+	}
+	if bestID < 0 {
+		return m.nearestNodeByGPS(lat, lon)
 	}
 	return bestID
 }
