@@ -68,3 +68,16 @@ func (m QueuePositionMessage) ReplyFor() types.CarID {
 func (m ChargeFinishedMessage) ReplyFor() types.CarID {
 	return m.CarID
 }
+
+// voiture qui rapporte au tableau d'info l'état observé d'une station (mode relayé)
+type StationReportMessage struct {
+	ReporterCarID types.CarID
+	StationID     types.StationID
+	NodeID        types.NodeID
+	Price         types.Price
+	QueueLength   int
+	FreePumps     int
+	NbPumps       int
+	Available     bool
+	ObservedAt    types.SimTime
+}

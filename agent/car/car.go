@@ -294,10 +294,28 @@ func (c *Car) advanceFullEdge(nextNode types.NodeID, distM float64) {
 	}
 }
 
-// perceiveStations inspects map stations to build the perception
+// perceiveStations interroge l'InfoBoard si enregistré, sinon fallback direct sur les stations.
 func (c *Car) perceiveStations() []StationInfoView {
 	if c.Map == nil {
 		return nil
+	}
+
+	if c.registry != nil {
+		if ib := c.registry.InfoBoard(); ib != nil {
+			if infos := ib.StationInfos(); len(infos) > 0 {
+				views := make([]StationInfoView, 0, len(infos))
+				for _, info := range infos {
+					views = append(views, StationInfoView{
+						StationID:   info.StationID,
+						NodeID:      info.NodeID,
+						QueueLength: info.QueueLength,
+						Price:       info.Price,
+						Available:   info.Available,
+					})
+				}
+				return views
+			}
+		}
 	}
 
 	stationNodes := c.Map.Stations()
@@ -450,6 +468,7 @@ func (c *Car) Decide(percept CarPerception) CarAction {
 	case StateAtStation:
 		if c.registry != nil {
 			if st := c.registry.StationByID(c.targetStationID); st != nil {
+				c.reportStationToBoard(percept.CurrentTick, st)
 				st.Inbox() <- messages.ArriveMessage{
 					CarID:     c.id,
 					NeededKWh: (1.0 - c.batteryLevel) * c.maxBattery,
@@ -588,4 +607,35 @@ func (c *Car) pickReachableDestination() bool {
 	}
 	c.path = nil
 	return false
+}
+
+// reportStationToBoard remonte au tableau d'info l'état observé sur place (utilisé en mode relayé).
+func (c *Car) reportStationToBoard(now types.SimTime, st types.StationHandle) {
+	if c.registry == nil || st == nil {
+		return
+	}
+	ib := c.registry.InfoBoard()
+	if ib == nil {
+		return
+	}
+	provider, ok := st.(types.StationInfoProvider)
+	if !ok {
+		return
+	}
+	info := provider.StationInfo()
+	rep := messages.StationReportMessage{
+		ReporterCarID: c.id,
+		StationID:     info.StationID,
+		NodeID:        info.NodeID,
+		Price:         info.Price,
+		QueueLength:   info.QueueLength,
+		FreePumps:     info.FreePumps,
+		NbPumps:       info.NbPumps,
+		Available:     info.Available,
+		ObservedAt:    now,
+	}
+	select {
+	case ib.Inbox() <- rep:
+	default:
+	}
 }
