@@ -11,6 +11,8 @@ type Registry interface {
 
 	// la voiture associée à l'ID
 	CarByID(id CarID) CarHandle
+
+	InfoBoard() InfoBoardHandle
 }
 
 // vue minimale qu'un agent a sur une station via le registre
@@ -25,6 +27,7 @@ type CarHandle interface {
 	ID() CarID
 	Position() NodeID
 }
+
 // Informations publiques d'une station, partagées sans couplage entre packages
 type StationInfo struct {
 	StationID   StationID
@@ -40,4 +43,11 @@ type StationInfo struct {
 // Interface optionnelle implémentée par une station pour exposer ses infos publiques
 type StationInfoProvider interface {
 	StationInfo() StationInfo
+}
+
+// vue minimale qu'un agent a sur le tableau d'info via le registre
+type InfoBoardHandle interface {
+	StationInfos() []StationInfo
+	StationInfo(id StationID) (StationInfo, bool)
+	Inbox() chan<- any
 }

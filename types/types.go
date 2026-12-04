@@ -4,9 +4,10 @@ package types
 type AgentType string
 
 const (
-	AgentTypeCar     AgentType = "car"
-	AgentTypeStation AgentType = "station"
-	AgentTypeTest    AgentType = "test"
+	AgentTypeCar       AgentType = "car"
+	AgentTypeStation   AgentType = "station"
+	AgentTypeInfoBoard AgentType = "infoboard"
+	AgentTypeTest      AgentType = "test"
 )
 
 // types ID
