@@ -13,13 +13,14 @@ import (
 // du fichier sur les champs Go (les noms Go sont en PascalCase par
 // convention, les clés YAML en snake_case).
 type Config struct {
-	Seed      int64          `yaml:"seed"`
-	MaxTicks  int            `yaml:"max_ticks"`
-	StartHour int            `yaml:"start_hour"` // heure de la journée au tour 1 (0-23, 0 par défaut), un tour = une minute
-	Map       MapConfig      `yaml:"map"`
-	Cars      CarsConfig     `yaml:"cars"`
-	Stations  StationsConfig `yaml:"stations"`
-	Grid      *GridConfig    `yaml:"grid,omitempty"` // réseau électrique, absent = pas de réseau
+	Seed      int64           `yaml:"seed"`
+	MaxTicks  int             `yaml:"max_ticks"`
+	StartHour int             `yaml:"start_hour"` // heure de la journée au tour 1 (0-23, 0 par défaut), un tour = une minute
+	Map       MapConfig       `yaml:"map"`
+	Cars      CarsConfig      `yaml:"cars"`
+	Stations  StationsConfig  `yaml:"stations"`
+	Grid      *GridConfig     `yaml:"grid,omitempty"`       // réseau électrique, absent = pas de réseau
+	InfoBoard InfoBoardConfig `yaml:"info_board,omitempty"` // tableau d'info (mode "perfect" par défaut)
 }
 
 type MapConfig struct {
@@ -84,6 +85,15 @@ type GridConfig struct {
 	PeakHours    [][2]int `yaml:"peak_hours"`     // ex [7, 9] = de 7h à 9h
 }
 
+// InfoBoardConfig : configuration du tableau d'information (voir agent/infoboard)
+type InfoBoardConfig struct {
+	Mode              string  `yaml:"mode,omitempty"`                // "perfect" (défaut), "delayed", "noisy", "relayed"
+	DelayTicks        int     `yaml:"delay_ticks,omitempty"`         // retard en ticks pour le mode "delayed" (>= 0)
+	NoiseQueueStd     float64 `yaml:"noise_queue_std,omitempty"`     // écart-type du bruit sur la file (mode "noisy")
+	NoisePriceStd     float64 `yaml:"noise_price_std,omitempty"`     // écart-type du bruit sur le prix en €/kWh (mode "noisy")
+	RelayRefreshTicks int     `yaml:"relay_refresh_ticks,omitempty"` // rafraîchissement périodique optionnel (0 = 100% relayé par les voitures)
+}
+
 // Load lit et parse un fichier YAML depuis le chemin donné.
 // Valide ensuite la cohérence des valeurs (bornes, non-zéros).
 func Load(path string) (*Config, error) {
@@ -95,6 +105,10 @@ func Load(path string) (*Config, error) {
 	var cfg Config
 	if err := yaml.Unmarshal(data, &cfg); err != nil {
 		return nil, fmt.Errorf("parse YAML %q: %w", path, err)
+	}
+
+	if cfg.InfoBoard.Mode == "" {
+		cfg.InfoBoard.Mode = "perfect"
 	}
 
 	if err := cfg.validate(); err != nil {
@@ -248,6 +262,28 @@ func (g GridConfig) validate() error {
 				}
 			}
 		}
+	}
+	return nil
+}
+
+// validate : vérifie la section info_board (tableau d'information)
+func (ib InfoBoardConfig) validate() error {
+	switch ib.Mode {
+	case "", "perfect", "delayed", "noisy", "relayed":
+	default:
+		return fmt.Errorf("info_board.mode doit être 'perfect', 'delayed', 'noisy' ou 'relayed', reçu %q", ib.Mode)
+	}
+	if ib.DelayTicks < 0 {
+		return fmt.Errorf("info_board.delay_ticks doit être >= 0, reçu %d", ib.DelayTicks)
+	}
+	if ib.NoiseQueueStd < 0 {
+		return fmt.Errorf("info_board.noise_queue_std doit être >= 0, reçu %f", ib.NoiseQueueStd)
+	}
+	if ib.NoisePriceStd < 0 {
+		return fmt.Errorf("info_board.noise_price_std doit être >= 0, reçu %f", ib.NoisePriceStd)
+	}
+	if ib.RelayRefreshTicks < 0 {
+		return fmt.Errorf("info_board.relay_refresh_ticks doit être >= 0, reçu %d", ib.RelayRefreshTicks)
 	}
 	return nil
 }
