@@ -12,6 +12,7 @@ import (
 
 	"github.com/dslaskibert/ia04-projet-sma/agent"
 	"github.com/dslaskibert/ia04-projet-sma/agent/car"
+	"github.com/dslaskibert/ia04-projet-sma/agent/infoboard"
 	"github.com/dslaskibert/ia04-projet-sma/agent/powergrid"
 	"github.com/dslaskibert/ia04-projet-sma/agent/station"
 	"github.com/dslaskibert/ia04-projet-sma/config"
@@ -140,6 +141,19 @@ func main() {
 		}
 		simu.RegisterAgent(st)
 	}
+
+	// Tableau d'information (Jalon 4) : 4 modes (perfect, delayed, noisy, relayed)
+	ibCfg := cfg.InfoBoard
+	ib := infoboard.New(infoboard.Params{
+		Mode:              infoboard.Mode(ibCfg.Mode),
+		DelayTicks:        ibCfg.DelayTicks,
+		NoiseQueueStd:     ibCfg.NoiseQueueStd,
+		NoisePriceStd:     ibCfg.NoisePriceStd,
+		RelayRefreshTicks: ibCfg.RelayRefreshTicks,
+	}, simu, rand.New(rand.NewSource(rng.Int63())))
+	simu.RegisterAgent(ib)
+	fmt.Printf("Tableau d'info : mode=%s (delay=%d, noise_queue=%.2f, noise_price=%.2f, relay_refresh=%d)\n",
+		ibCfg.Mode, ibCfg.DelayTicks, ibCfg.NoiseQueueStd, ibCfg.NoisePriceStd, ibCfg.RelayRefreshTicks)
 
 	// Smoke test publication des snapshots
 
