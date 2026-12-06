@@ -30,6 +30,7 @@ type Simu struct {
 	// Registre des agents
 	stationByID map[types.StationID]types.StationHandle
 	carByID     map[types.CarID]types.CarHandle
+	infoBoard   types.InfoBoardHandle
 
 	// Publication de snapshots : channel bufferisé de taille 1 qui "garde le plus récent"
 	// pour que l'interface ait l'état le plus récent
@@ -77,6 +78,12 @@ func (simu *Simu) RegisterAgent(a agent.Agent) {
 		}
 		simu.carByID[ch.ID()] = ch
 	}
+	if ib, ok := a.(types.InfoBoardHandle); ok {
+		if simu.infoBoard != nil {
+			panic("RegisterAgent: InfoBoard déjà enregistré")
+		}
+		simu.infoBoard = ib
+	}
 }
 
 // Registre
@@ -96,6 +103,10 @@ func (simu *Simu) AllStations() []types.StationHandle {
 
 func (simu *Simu) CarByID(id types.CarID) types.CarHandle {
 	return simu.carByID[id]
+}
+
+func (simu *Simu) InfoBoard() types.InfoBoardHandle {
+	return simu.infoBoard
 }
 
 // publication vers le backend
