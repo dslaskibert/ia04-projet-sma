@@ -37,6 +37,9 @@ type Simu struct {
 	snapshots chan api.SimulationSnapshot
 
 	grid *powergrid.Grid
+
+	// appelé à chaque tick avec le snapshot, pour les mesures (le channel peut sauter des ticks)
+	observer func(api.SimulationSnapshot)
 }
 
 // Vérification à la compilation que *Simu implémente types.Registry.
@@ -117,6 +120,11 @@ func (simu *Simu) Snapshots() <-chan api.SimulationSnapshot {
 	return simu.snapshots
 }
 
+// SetObserver : f est appelée à la fin de chaque tick
+func (simu *Simu) SetObserver(f func(api.SimulationSnapshot)) {
+	simu.observer = f
+}
+
 // branche le réseau électrique
 func (simu *Simu) SetPowerGrid(g *powergrid.Grid) {
 	simu.grid = g
@@ -155,6 +163,9 @@ func (simu *Simu) Run(ctx context.Context, maxTicks int) {
 		fmt.Printf("Fin du tick %d\n", tick)
 		// publier le snapshot du tick terminé
 		snap := simu.buildSnapshot(int64(tick), api.StatusRunning)
+		if simu.observer != nil {
+			simu.observer(snap)
+		}
 		simu.publishSnapshot(snap)
 	}
 

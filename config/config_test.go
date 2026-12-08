@@ -75,3 +75,51 @@ func TestReseauInvalide(t *testing.T) {
 		}
 	}
 }
+
+func TestVoituresInvalide(t *testing.T) {
+	cas := []struct {
+		nom     string
+		modifie func(c *Config)
+	}{
+		{"batterie max plus petite", func(c *Config) { c.Cars.InitialBattery = 0.5; c.Cars.InitialBatteryMax = 0.4 }},
+		{"batterie max plus que 1", func(c *Config) { c.Cars.InitialBatteryMax = 1.2 }},
+		{"stratégie inconnue", func(c *Config) { c.Cars.Strategy = "random" }},
+		{"mode inconnu", func(c *Config) { c.InfoBoard.Mode = "parfait" }},
+	}
+	for _, c := range cas {
+		cfg, err := Load("../configs/minimal.yaml")
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.modifie(cfg)
+		if err := cfg.validate(); err == nil {
+			t.Errorf("%s : la config aurait dû être refusée", c.nom)
+		}
+	}
+}
+
+// options de la ligne de commande
+func TestApply(t *testing.T) {
+	cfg, err := Load("../configs/experience.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seed := cfg.Seed
+	if err := cfg.Apply(0, "", "nearest", "congestion"); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Seed != seed || cfg.InfoBoard.Mode != "perfect" || cfg.Cars.Strategy != "nearest" || cfg.Stations.Pricing.Policy != "congestion" {
+		t.Errorf("seed %d, mode %s, stratégie %s, prix %s", cfg.Seed, cfg.InfoBoard.Mode, cfg.Cars.Strategy, cfg.Stations.Pricing.Policy)
+	}
+	// toutes les combinaisons du script doivent passer
+	for _, mode := range []string{"perfect", "delayed", "noisy", "relayed"} {
+		for _, prix := range []string{"fixed", "congestion", "tatonnement"} {
+			if err := cfg.Apply(3, mode, "combined", prix); err != nil {
+				t.Errorf("%s, %s : %v", mode, prix, err)
+			}
+		}
+	}
+	if err := cfg.Apply(0, "parfait", "", ""); err == nil {
+		t.Error("mode inconnu accepté")
+	}
+}

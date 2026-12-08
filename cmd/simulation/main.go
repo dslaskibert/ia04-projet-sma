@@ -2,13 +2,15 @@ package main
 
 import (
 	"context"
+	"encoding/csv"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"log"
 	"math/rand"
 	"os"
-	"time"
+	"path/filepath"
+	"strings"
 
 	"github.com/dslaskibert/ia04-projet-sma/agent"
 	"github.com/dslaskibert/ia04-projet-sma/agent/car"
@@ -19,6 +21,7 @@ import (
 	"github.com/dslaskibert/ia04-projet-sma/environment"
 	"github.com/dslaskibert/ia04-projet-sma/environment/compiegne"
 	"github.com/dslaskibert/ia04-projet-sma/environment/gridmap"
+	"github.com/dslaskibert/ia04-projet-sma/mesures"
 	"github.com/dslaskibert/ia04-projet-sma/simulation"
 	"github.com/dslaskibert/ia04-projet-sma/types"
 )
@@ -26,12 +29,23 @@ import (
 func main() {
 	// Flag CLI pour choisir le scénario sans recompiler
 	configPath := flag.String("config", "configs/compiegne.yaml", "chemin vers le fichier YAML de config")
+	// pour les expériences, remplacent ce qu'il y a dans le fichier
+	seed := flag.Int64("seed", 0, "seed (0 = celle du fichier)")
+	mode := flag.String("mode", "", "mode du tableau d'info : perfect, delayed, noisy, relayed")
+	strategie := flag.String("strategie", "", "stratégie des voitures : nearest, cheapest, shortest_queue, combined, mixte")
+	prix := flag.String("prix", "", "prix des stations : fixed, congestion, tatonnement")
+	resultats := flag.String("resultats", "", "csv où ajouter le résumé de la simu")
+	series := flag.String("series", "", "csv avec les files, prix et puissance à chaque tick")
+	snapshots := flag.Bool("snapshots", true, "écrire les snapshots dans snapshots/")
 	flag.Parse()
 
 	// Chargement de la config
 	cfg, err := config.Load(*configPath)
 	if err != nil {
 		log.Fatalf("Chargement config %q: %v", *configPath, err)
+	}
+	if err := cfg.Apply(*seed, *mode, *strategie, *prix); err != nil {
+		log.Fatalf("Options: %v", err)
 	}
 	fmt.Printf("Config chargée: %+v\n", cfg)
 
@@ -79,17 +93,27 @@ func main() {
 	for i := 1; i <= cfg.Cars.Count; i++ {
 		orig, dest := carte.RandomOriginDestination(rng)
 		carRng := rand.New(rand.NewSource(rng.Int63()))
+		// batterie de départ au hasard entre initial_battery et initial_battery_max,
+		// sinon elles arrivent toutes au seuil en même temps
+		batterie := cfg.Cars.InitialBattery
+		if cfg.Cars.InitialBatteryMax > batterie {
+			batterie += carRng.Float64() * (cfg.Cars.InitialBatteryMax - batterie)
+		}
 		c := car.NewCar(
 			types.CarID(i),
 			orig, dest,
-			cfg.Cars.InitialBattery,
+			batterie,
 			cfg.Cars.MaxBatteryKWh,
 			cfg.Cars.ConsumptionKWhPerKm,
 			cfg.Cars.BatteryThreshold,
 			carte,
 			carRng,
 		)
-		c.SetStrategy(strategies[(i-1)%len(strategies)])
+		if cfg.Cars.Strategy == "" || cfg.Cars.Strategy == "mixte" {
+			c.SetStrategy(strategies[(i-1)%len(strategies)])
+		} else {
+			c.SetStrategy(car.CarStrategy(cfg.Cars.Strategy))
+		}
 		c.SetSpeed(cfg.Cars.SpeedKmH)
 		c.SetRegistry(simu)
 		simu.RegisterAgent(c)
@@ -155,17 +179,46 @@ func main() {
 	fmt.Printf("Tableau d'info : mode=%s (delay=%d, noise_queue=%.2f, noise_price=%.2f, relay_refresh=%d)\n",
 		ibCfg.Mode, ibCfg.DelayTicks, ibCfg.NoiseQueueStd, ibCfg.NoisePriceStd, ibCfg.RelayRefreshTicks)
 
+	// Mesures pour les expériences
+	m := &mesures.Mesures{
+		Scenario:  strings.TrimSuffix(filepath.Base(*configPath), ".yaml"),
+		Mode:      cfg.InfoBoard.Mode,
+		Strategie: cfg.Cars.Strategy,
+		Prix:      cfg.Stations.Pricing.Policy,
+		Seed:      cfg.Seed,
+		StartHour: cfg.StartHour,
+	}
+	if m.Strategie == "" {
+		m.Strategie = "mixte"
+	}
+	if m.Prix == "" {
+		m.Prix = "fixed"
+	}
+	if *series != "" {
+		f, err := os.Create(*series)
+		if err != nil {
+			log.Fatalf("Création %s: %v", *series, err)
+		}
+		defer f.Close()
+		w := csv.NewWriter(f)
+		defer w.Flush()
+		m.SetSerie(w)
+	}
+	simu.SetObserver(m.Observe)
+
 	// Smoke test publication des snapshots
 
 	// dossier de sortie pour les snapshots JSON
-	if err := os.MkdirAll("snapshots", 0755); err != nil {
-		log.Printf("Création dossier snapshots/: %v", err)
+	if *snapshots {
+		if err := os.MkdirAll("snapshots", 0755); err != nil {
+			log.Printf("Création dossier snapshots/: %v", err)
+		}
 	}
 
 	// écrit la MapDefinition une fois au démarrage
 	mapDef := simu.MapDefinition()
 	mapData, mapErr := json.MarshalIndent(mapDef, "", "  ")
-	if mapErr == nil {
+	if mapErr == nil && *snapshots {
 		if err := os.WriteFile("snapshots/map.json", mapData, 0644); err != nil {
 			log.Printf("Écriture map.json: %v", err)
 		} else {
@@ -175,8 +228,13 @@ func main() {
 	}
 
 	// goroutine qui consomme les snapshots et les persiste pour debug / démo
+	fini := make(chan struct{})
 	go func() {
+		defer close(fini)
 		for snap := range simu.Snapshots() {
+			if !*snapshots {
+				continue
+			}
 			fmt.Printf("[snapshot] tick=%d status=%s cars=%d stations=%d active=%d queued=%d charging=%d\n",
 				snap.Simulation.Tick, snap.Simulation.Status,
 				len(snap.Cars), len(snap.Stations),
@@ -198,6 +256,13 @@ func main() {
 	defer cancel()
 	simu.Run(ctx, cfg.MaxTicks)
 
-	// délai pour laisser la goroutine traiter le snapshot final
-	time.Sleep(100 * time.Millisecond)
+	// on attend que la goroutine ait écrit le dernier snapshot (Run ferme le channel)
+	<-fini
+
+	fmt.Println(m.Resume())
+	if *resultats != "" {
+		if err := m.AjouterResultat(*resultats); err != nil {
+			log.Fatalf("Écriture %s: %v", *resultats, err)
+		}
+	}
 }

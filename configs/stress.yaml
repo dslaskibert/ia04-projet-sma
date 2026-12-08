@@ -15,7 +15,8 @@ map:
 
 cars:
   count: 20
-  initial_battery: 0.5
+  initial_battery: 0.31   # à 0.5 aucune voiture arrivait au seuil en 200 tours
+  initial_battery_max: 0.36
   max_battery_kwh: 60.0
   consumption_kwh_per_km: 0.2
   battery_threshold: 0.3
