@@ -1,7 +1,8 @@
 # Scénario centre-ville de Compiègne (données OSM converties)
+# plus de voitures et moins de batterie au départ, sinon aucune voiture allait recharger
 seed: 42
-max_ticks: 100
-start_hour: 8  # la simu commence à 8h : heures de pointe puis heures normales à partir de 9h (tour 61)
+max_ticks: 180
+start_hour: 7  # la simu commence à 7h : heures de pointe puis heures normales à partir de 9h (tour 121)
 
 map:
   type: compiegne
@@ -9,18 +10,21 @@ map:
   station_lat_lons:
     - [49.4178, 2.8258]   # Place de l'Hôtel de Ville (approx)
     - [49.4167, 2.8181]   # Vers les quais (approx)
+    - [49.4140, 2.8350]   # sud-est
+    - [49.4225, 2.8290]   # nord
 
 cars:
-  count: 5
-  initial_battery: 0.8
+  count: 80
+  initial_battery: 0.26
+  initial_battery_max: 0.40
   max_battery_kwh: 60.0
   consumption_kwh_per_km: 0.15
   battery_threshold: 0.25
   speed_kmh: 30.0
 
 stations:
-  pumps_per_station: 2
-  pump_power_kw: 50.0
+  pumps_per_station: 3
+  pump_power_kw: 150.0
   price_euros_per_kwh: 0.30
 
 # Réseau électrique : puissance max et prix de gros par tranche horaire.

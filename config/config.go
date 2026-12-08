@@ -42,7 +42,12 @@ type CarsConfig struct {
 	ConsumptionKWhPerKm float64 `yaml:"consumption_kwh_per_km"`
 	BatteryThreshold    float64 `yaml:"battery_threshold"`   // fraction [0,1] sous laquelle on cherche une station
 	SpeedKmH            float64 `yaml:"speed_kmh,omitempty"` // vitesse en km/h (0 = 1 nœud par tick)
+
+	InitialBatteryMax float64 `yaml:"initial_battery_max,omitempty"` // batterie de départ au hasard entre initial_battery et ça (0 = pas de hasard)
+	Strategy          string  `yaml:"strategy,omitempty"`            // stratégie de toutes les voitures, "" ou "mixte" = les 4 à tour de rôle
 }
+
+var strategies = []string{"mixte", "nearest", "cheapest", "shortest_queue", "combined"}
 
 type StationsConfig struct {
 	PumpsPerStation  int     `yaml:"pumps_per_station"`
@@ -185,10 +190,46 @@ func (c *Config) validate() error {
 	if c.Cars.SpeedKmH < 0 {
 		return fmt.Errorf("cars.speed_kmh doit être >= 0, reçu %f", c.Cars.SpeedKmH)
 	}
+	if c.Cars.InitialBatteryMax != 0 && (c.Cars.InitialBatteryMax < c.Cars.InitialBattery || c.Cars.InitialBatteryMax > 1) {
+		return fmt.Errorf("cars.initial_battery_max doit être 0 ou entre initial_battery et 1, reçu %f", c.Cars.InitialBatteryMax)
+	}
+	if c.Cars.Strategy != "" && !contient(strategies, c.Cars.Strategy) {
+		return fmt.Errorf("cars.strategy doit être %v, reçu %q", strategies, c.Cars.Strategy)
+	}
 	if err := c.Stations.validatePricingAndFailures(); err != nil {
 		return err
 	}
+	if err := c.InfoBoard.validate(); err != nil {
+		return err
+	}
 	return nil
+}
+
+// Apply : remplace la seed, le mode du tableau d'info, la stratégie et le prix par ceux de la ligne de commande
+// (pour pas faire un fichier par expérience). 0 ou "" = on garde la valeur du fichier
+func (c *Config) Apply(seed int64, mode, strategie, prix string) error {
+	if seed != 0 {
+		c.Seed = seed
+	}
+	if mode != "" {
+		c.InfoBoard.Mode = mode
+	}
+	if strategie != "" {
+		c.Cars.Strategy = strategie
+	}
+	if prix != "" {
+		c.Stations.Pricing.Policy = prix
+	}
+	return c.validate()
+}
+
+func contient(liste []string, s string) bool {
+	for _, x := range liste {
+		if x == s {
+			return true
+		}
+	}
+	return false
 }
 
 // validatePricingAndFailures : vérifie les sections pricing et failures des stations
