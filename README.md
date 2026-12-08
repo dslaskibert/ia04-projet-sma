@@ -28,3 +28,19 @@ cmd/simulation/ fichier main
 ```
 go run cmd/simulation/main.go
 ```
+
+## Expériences
+
+`configs/experience.yaml` : Compiègne de 7h à 10h, 80 voitures, 4 stations de 3 bornes. On peut changer le mode du tableau d'info, la stratégie, le prix et la seed sans toucher au fichier :
+
+```
+go run ./cmd/simulation -config configs/experience.yaml -mode delayed -strategie shortest_queue -prix congestion -seed 3 -resultats resultats.csv
+```
+
+`-resultats` ajoute une ligne avec les mesures de la simu dans le csv, `-series` donne les files et les prix à chaque tick.
+
+Pour tout lancer (5 seeds) et avoir les moyennes dans `resultats/moyennes.csv` :
+
+```
+powershell -ExecutionPolicy Bypass -File scripts\experiences.ps1
+```
