@@ -152,6 +152,44 @@ func graphParMode(lignes []Ligne, strategie, prix, titre, nomY, fichier string, 
 	rendreBar(g, fichier)
 }
 
+var couleurPrix = map[string]drawing.Color{
+	"fixed":       drawing.ColorFromHex("9ca3af"),
+	"congestion":  drawing.ColorFromHex("3b82f6"),
+	"tatonnement": drawing.ColorFromHex("a855f7"),
+}
+
+var nomPrix = map[string]string{"fixed": "prix fixe", "congestion": "congestion", "tatonnement": "tâtonnement"}
+
+// attente pour chaque politique de prix, pour une stratégie et un mode d'info.
+// yMax donné pour pouvoir comparer deux graphes entre eux
+func graphParPrix(lignes []Ligne, strategie, mode, titre, fichier string, yMax float64) {
+	bars := []chart.Value{}
+	for _, p := range []string{"fixed", "congestion", "tatonnement"} {
+		l := filtrer(lignes, strategie, mode, p)
+		if l == nil {
+			continue
+		}
+		bars = append(bars, chart.Value{
+			Value: l.Attente, Label: nomPrix[p],
+			Style: chart.Style{FillColor: couleurPrix[p], StrokeColor: couleurPrix[p]},
+		})
+	}
+	g := chart.BarChart{
+		Title:      titre,
+		TitleStyle: chart.Style{FontSize: 13},
+		Height:     500,
+		Width:      800,
+		BarWidth:   120,
+		Background: chart.Style{Padding: chart.Box{Top: 40, Bottom: 40, Left: 20, Right: 20}},
+		YAxis: chart.YAxis{
+			Name:  "Attente moyenne (min)",
+			Range: &chart.ContinuousRange{Min: 0, Max: yMax},
+		},
+		Bars: bars,
+	}
+	rendreBar(g, fichier)
+}
+
 // courbes des files de chaque station, avec Y max commun pour comparer les modes.
 func serieFiles(chemin, titre, fichier string, yMax float64) {
 	f, err := os.Open(chemin)
@@ -274,6 +312,21 @@ func main() {
 		"Attente moyenne par mode d'info (stratégie: moins cher, prix tâtonnement)",
 		"Attente moyenne (min)",
 		"attente_cheapest_tatonnement.png", attente)
+
+	// même échelle pour info parfaite et info en retard
+	fmt.Println("Attente selon la politique de prix :")
+	yMaxPrix := 0.0
+	for _, l := range lignes {
+		if l.Strategie == "cheapest" && (l.Mode == "perfect" || l.Mode == "delayed") && l.Attente > yMaxPrix {
+			yMaxPrix = l.Attente
+		}
+	}
+	graphParPrix(lignes, "cheapest", "perfect",
+		"Attente selon la politique de prix (stratégie: moins cher, info parfaite)",
+		"prix_cheapest_perfect.png", yMaxPrix*1.1)
+	graphParPrix(lignes, "cheapest", "delayed",
+		"Attente selon la politique de prix (stratégie: moins cher, info en retard)",
+		"prix_cheapest_delayed.png", yMaxPrix*1.1)
 
 	fmt.Println("Écart moyen entre files (signature du troupeau) :")
 	graphParMode(lignes, "shortest_queue", "fixed",
