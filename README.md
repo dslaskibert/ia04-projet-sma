@@ -44,3 +44,5 @@ Pour tout lancer (5 seeds) et avoir les moyennes dans `resultats/moyennes.csv` :
 ```
 powershell -ExecutionPolicy Bypass -File scripts\experiences.ps1
 ```
+
+Sur Mac ou Linux : `bash scripts/experiences.sh`
