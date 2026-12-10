@@ -17,6 +17,7 @@ import (
 	"github.com/dslaskibert/ia04-projet-sma/agent/infoboard"
 	"github.com/dslaskibert/ia04-projet-sma/agent/powergrid"
 	"github.com/dslaskibert/ia04-projet-sma/agent/station"
+	"github.com/dslaskibert/ia04-projet-sma/backend"
 	"github.com/dslaskibert/ia04-projet-sma/config"
 	"github.com/dslaskibert/ia04-projet-sma/environment"
 	"github.com/dslaskibert/ia04-projet-sma/environment/compiegne"
@@ -227,28 +228,11 @@ func main() {
 		}
 	}
 
-	// goroutine qui consomme les snapshots et les persiste pour debug / démo
+	// Le backend est l'unique consommateur du channel de snapshots.
 	fini := make(chan struct{})
 	go func() {
 		defer close(fini)
-		for snap := range simu.Snapshots() {
-			if !*snapshots {
-				continue
-			}
-			fmt.Printf("[snapshot] tick=%d status=%s cars=%d stations=%d active=%d queued=%d charging=%d\n",
-				snap.Simulation.Tick, snap.Simulation.Status,
-				len(snap.Cars), len(snap.Stations),
-				snap.Metrics.ActiveCars, snap.Metrics.QueuedCars, snap.Metrics.ChargingCars)
-
-			data, err := json.MarshalIndent(snap, "", "  ")
-			if err != nil {
-				log.Printf("Encodage snapshot: %v", err)
-				continue
-			}
-			if err := os.WriteFile("snapshots/latest.json", data, 0644); err != nil {
-				log.Printf("Écriture snapshot: %v", err)
-			}
-		}
+		backend.ConsommerSnapshots(simu.Snapshots())
 	}()
 
 	// Lancement
@@ -256,7 +240,7 @@ func main() {
 	defer cancel()
 	simu.Run(ctx, cfg.MaxTicks)
 
-	// on attend que la goroutine ait écrit le dernier snapshot (Run ferme le channel)
+	// On attend que le backend termine après la fermeture du channel par le moteur.
 	<-fini
 
 	fmt.Println(m.Resume())
