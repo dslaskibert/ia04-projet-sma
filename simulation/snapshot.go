@@ -229,14 +229,8 @@ func buildMetrics(cars []api.CarState, stations []api.StationState) api.Simulati
 	return m
 }
 
-// Envoie un snapshot sur le channel et écrase le précédent
+// Envoie un snapshot sur le channel
 func (simu *Simu) publishSnapshot(snap api.SimulationSnapshot) {
-	// Vide le channel s'il contient déjà un snapshot
-	select {
-	case <-simu.snapshots:
-	default:
-	}
-	// envoie le nouveau snapshot
 	simu.snapshots <- snap
 }
 

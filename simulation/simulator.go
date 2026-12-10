@@ -32,13 +32,12 @@ type Simu struct {
 	carByID     map[types.CarID]types.CarHandle
 	infoBoard   types.InfoBoardHandle
 
-	// Publication de snapshots : channel bufferisé de taille 1 qui "garde le plus récent"
-	// pour que l'interface ait l'état le plus récent
+	// Publication de snapshots vers le backend
 	snapshots chan api.SimulationSnapshot
 
 	grid *powergrid.Grid
 
-	// appelé à chaque tick avec le snapshot, pour les mesures (le channel peut sauter des ticks)
+	// appelé à chaque tick avec le snapshot, pour les mesures
 	observer func(api.SimulationSnapshot)
 }
 
@@ -53,7 +52,7 @@ func NewSimu(id string, carte environment.Map) *Simu {
 		carte:       carte,
 		stationByID: make(map[types.StationID]types.StationHandle),
 		carByID:     make(map[types.CarID]types.CarHandle),
-		snapshots:   make(chan api.SimulationSnapshot, 1),
+		snapshots:   make(chan api.SimulationSnapshot),
 	}
 }
 
@@ -115,7 +114,7 @@ func (simu *Simu) InfoBoard() types.InfoBoardHandle {
 // publication vers le backend
 
 // Snapshots expose le channel de snapshots pour le backend
-// Le moteur y publie après chaque tick en écrasant le précédent
+// Le moteur y publie après chaque tick
 func (simu *Simu) Snapshots() <-chan api.SimulationSnapshot {
 	return simu.snapshots
 }
