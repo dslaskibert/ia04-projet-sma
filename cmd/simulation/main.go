@@ -229,10 +229,19 @@ func main() {
 	}
 
 	// Le backend est l'unique consommateur du channel de snapshots.
+	resultatsBackend := make(chan backend.ResultatBackend)
 	fini := make(chan struct{})
+	go backend.ConsommerSnapshots(simu.Snapshots(), resultatsBackend)
+
+	// Consommateur de diagnostic, remplacé plus tard par le frontend.
 	go func() {
 		defer close(fini)
-		backend.ConsommerSnapshots(simu.Snapshots())
+		for resultat := range resultatsBackend {
+			fmt.Printf("[application] Snapshot reçu : tick=%d, statut=%s\n",
+				resultat.Snapshot.Simulation.Tick,
+				resultat.Snapshot.Simulation.Status,
+			)
+		}
 	}()
 
 	// Lancement
@@ -240,7 +249,7 @@ func main() {
 	defer cancel()
 	simu.Run(ctx, cfg.MaxTicks)
 
-	// On attend que le backend termine après la fermeture du channel par le moteur.
+	// On attend que le consommateur ait reçu le dernier résultat du backend.
 	<-fini
 
 	fmt.Println(m.Resume())
