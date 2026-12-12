@@ -233,15 +233,10 @@ func main() {
 	fini := make(chan struct{})
 	go backend.ConsommerSnapshots(simu.Snapshots(), resultatsBackend)
 
-	// Consommateur de diagnostic, remplacé plus tard par le frontend.
+	// Consommateur représentant le futur frontend.
 	go func() {
 		defer close(fini)
-		for resultat := range resultatsBackend {
-			fmt.Printf("[application] Snapshot reçu : tick=%d, statut=%s\n",
-				resultat.Snapshot.Simulation.Tick,
-				resultat.Snapshot.Simulation.Status,
-			)
-		}
+		backend.ConsommerResultatsFrontend(resultatsBackend)
 	}()
 
 	// Lancement
