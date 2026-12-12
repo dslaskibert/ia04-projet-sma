@@ -22,6 +22,9 @@ type Statistiques struct {
 	BornesOccupees        int
 	BornesDisponibles     int
 	TauxOccupation        float64
+	TailleTotaleFiles     int
+	TailleMoyenneFiles    float64
+	TailleMaximaleFile    int
 }
 
 // CalculerNombreVoitures retourne le nombre de voitures dans la simulation.
@@ -125,4 +128,24 @@ func StatistiquesStations(snapshot api.SimulationSnapshot) (int, int, int, int, 
 	}
 
 	return stationsDisponibles, stationsSaturees, bornesOccupees, bornesDisponibles, tauxOccupation
+}
+
+func StatistiquesFiles(snapshot api.SimulationSnapshot) (int, float64, int) {
+	var tailleTotale, tailleMaximale int
+
+	for _, station := range snapshot.Stations {
+		tailleFile := len(station.QueueCarIDs)
+		tailleTotale += tailleFile
+
+		if tailleFile > tailleMaximale {
+			tailleMaximale = tailleFile
+		}
+	}
+
+	var tailleMoyenne float64
+	if len(snapshot.Stations) > 0 {
+		tailleMoyenne = float64(tailleTotale) / float64(len(snapshot.Stations))
+	}
+
+	return tailleTotale, tailleMoyenne, tailleMaximale
 }

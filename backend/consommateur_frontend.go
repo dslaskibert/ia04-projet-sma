@@ -9,6 +9,7 @@ func ConsommerResultatsFrontend(resultats <-chan ResultatBackend) {
 			`[frontend] tick=%d, statut=%s, voitures=%d, stations=%d, circulation=%d, vers_station=%d, attente=%d, charge=%d, immobilisees=%d, arrivees=%d,
 [frontend] batterie_moyenne=%.2f kWh, batterie_minimum=%.2f kWh (ID=%s), batterie_maximum=%.2f kWh (ID=%s)
 [frontend] stations_disponibles=%d, stations_saturees=%d, bornes_occupees=%d, bornes_disponibles=%d, taux_occupation=%.2f%%
+[frontend] taille_totale_files=%d, taille_moyenne_files=%.2f, taille_maximale_file=%d
 
 `,
 			resultat.Snapshot.Simulation.Tick,
@@ -31,6 +32,9 @@ func ConsommerResultatsFrontend(resultats <-chan ResultatBackend) {
 			resultat.Statistiques.BornesOccupees,
 			resultat.Statistiques.BornesDisponibles,
 			resultat.Statistiques.TauxOccupation*100,
+			resultat.Statistiques.TailleTotaleFiles,
+			resultat.Statistiques.TailleMoyenneFiles,
+			resultat.Statistiques.TailleMaximaleFile,
 		)
 	}
 }

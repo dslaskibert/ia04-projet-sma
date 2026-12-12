@@ -25,8 +25,9 @@ func TestBackendCalculeEtTransmetToutesLesStatistiques(t *testing.T) {
 		},
 		Stations: []api.StationState{
 			{
-				ID:     "station-1",
-				Status: "operational",
+				ID:          "station-1",
+				Status:      "operational",
+				QueueCarIDs: []string{"car-3", "car-4"},
 				Pumps: []api.PumpState{
 					{ID: "p1", Status: "available"},
 					{ID: "p2", Status: "occupied"},
@@ -44,16 +45,18 @@ func TestBackendCalculeEtTransmetToutesLesStatistiques(t *testing.T) {
 		},
 		Stations: []api.StationState{
 			{
-				ID:     "station-1",
-				Status: "operational",
+				ID:          "station-1",
+				Status:      "operational",
+				QueueCarIDs: []string{"car-3", "car-4", "car-5"},
 				Pumps: []api.PumpState{
 					{ID: "p1", Status: "occupied"},
 					{ID: "p2", Status: "broken"},
 				},
 			},
 			{
-				ID:     "station-2",
-				Status: "out_of_service",
+				ID:          "station-2",
+				Status:      "out_of_service",
+				QueueCarIDs: []string{"car-6"},
 				Pumps: []api.PumpState{
 					{ID: "p1", Status: "broken"},
 				},
@@ -91,6 +94,9 @@ func TestBackendCalculeEtTransmetToutesLesStatistiques(t *testing.T) {
 				BornesOccupees:        1,
 				BornesDisponibles:     1,
 				TauxOccupation:        0.5,
+				TailleTotaleFiles:     2,
+				TailleMoyenneFiles:    2,
+				TailleMaximaleFile:    2,
 			},
 		},
 		{
@@ -109,6 +115,9 @@ func TestBackendCalculeEtTransmetToutesLesStatistiques(t *testing.T) {
 				BornesOccupees:      1,
 				BornesDisponibles:   0,
 				TauxOccupation:      1,
+				TailleTotaleFiles:   4,
+				TailleMoyenneFiles:  2,
+				TailleMaximaleFile:  3,
 			},
 		},
 	}
@@ -135,8 +144,9 @@ func TestFrontendRecoitEtAfficheLesStatistiques(t *testing.T) {
 		},
 		Stations: []api.StationState{
 			{
-				ID:     "station-1",
-				Status: "operational",
+				ID:          "station-1",
+				Status:      "operational",
+				QueueCarIDs: []string{"car-3", "car-4"},
 				Pumps: []api.PumpState{
 					{ID: "p1", Status: "available"},
 					{ID: "p2", Status: "occupied"},
@@ -180,6 +190,9 @@ func TestFrontendRecoitEtAfficheLesStatistiques(t *testing.T) {
 		"bornes_occupees=1",
 		"bornes_disponibles=1",
 		"taux_occupation=50.00%",
+		"taille_totale_files=2",
+		"taille_moyenne_files=2.00",
+		"taille_maximale_file=2",
 	}
 	for _, attendu := range attendus {
 		if !strings.Contains(texte, attendu) {
