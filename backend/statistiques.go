@@ -68,6 +68,10 @@ func ValeursBatteries(snapshot api.SimulationSnapshot) (float64, BatterieExtreme
 	var moyenne float64
 	var minimum, maximum BatterieExtreme
 
+	if len(snapshot.Cars) == 0 {
+		return 0, BatterieExtreme{}, BatterieExtreme{}
+	}
+
 	minimum = BatterieExtreme{
 		Batterie: snapshot.Cars[0].BatteryKWh,
 		ID:       snapshot.Cars[0].ID,
