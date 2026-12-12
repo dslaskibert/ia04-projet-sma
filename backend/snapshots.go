@@ -2,23 +2,35 @@ package backend
 
 import "github.com/dslaskibert/ia04-projet-sma/api"
 
-// Statistiques contiendra les statistiques calculées par le backend.
-type Statistiques struct{}
-
 // ResultatBackend contient les données envoyées au futur frontend.
 type ResultatBackend struct {
 	Snapshot     api.SimulationSnapshot
 	Statistiques Statistiques
 }
 
-// ConsommerSnapshots transmet au frontend les snapshots publiés par le moteur.
+// ConsommerSnapshots transmet au frontend les snapshots et les statistiques.
 func ConsommerSnapshots(snapshots <-chan api.SimulationSnapshot, resultats chan<- ResultatBackend) {
 	defer close(resultats)
 
 	for snapshot := range snapshots {
+		circulation, vers_station, attente, charge, immobilisees, arrivees := NombreVoituresStatus(snapshot)
+		moyenne, minimum, maximum := ValeursBatteries(snapshot)
+
 		resultats <- ResultatBackend{
-			Snapshot:     snapshot,
-			Statistiques: Statistiques{},
+			Snapshot: snapshot,
+			Statistiques: Statistiques{
+				NombreVoitures:        NombreVoitures(snapshot),
+				NombreStations:        NombreStations(snapshot),
+				VoituresEnCirculation: circulation,
+				VoituresVersStation:   vers_station,
+				VoituresEnAttente:     attente,
+				VoituresEnCharge:      charge,
+				VoituresImmobilisees:  immobilisees,
+				VoituresArrivees:      arrivees,
+				BatterieMoyenne:       moyenne,
+				BatterieMinimum:       minimum,
+				BatterieMaximum:       maximum,
+			},
 		}
 	}
 }
