@@ -24,7 +24,15 @@ func TestBackendCalculeEtTransmetToutesLesStatistiques(t *testing.T) {
 			{ID: "car-2", Status: api.CarCharging, BatteryKWh: 20},
 		},
 		Stations: []api.StationState{
-			{ID: "station-1"},
+			{
+				ID:     "station-1",
+				Status: "operational",
+				Pumps: []api.PumpState{
+					{ID: "p1", Status: "available"},
+					{ID: "p2", Status: "occupied"},
+					{ID: "p3", Status: "broken"},
+				},
+			},
 		},
 	}
 	deuxieme := api.SimulationSnapshot{
@@ -35,8 +43,21 @@ func TestBackendCalculeEtTransmetToutesLesStatistiques(t *testing.T) {
 			{ID: "car-3", Status: api.CarQueued, BatteryKWh: 20},
 		},
 		Stations: []api.StationState{
-			{ID: "station-1"},
-			{ID: "station-2"},
+			{
+				ID:     "station-1",
+				Status: "operational",
+				Pumps: []api.PumpState{
+					{ID: "p1", Status: "occupied"},
+					{ID: "p2", Status: "broken"},
+				},
+			},
+			{
+				ID:     "station-2",
+				Status: "out_of_service",
+				Pumps: []api.PumpState{
+					{ID: "p1", Status: "broken"},
+				},
+			},
 		},
 	}
 
@@ -65,6 +86,11 @@ func TestBackendCalculeEtTransmetToutesLesStatistiques(t *testing.T) {
 				BatterieMoyenne:       30,
 				BatterieMinimum:       backend.BatterieExtreme{Batterie: 20, ID: "car-2"},
 				BatterieMaximum:       backend.BatterieExtreme{Batterie: 40, ID: "car-1"},
+				StationsDisponibles:   1,
+				StationsSaturees:      0,
+				BornesOccupees:        1,
+				BornesDisponibles:     1,
+				TauxOccupation:        0.5,
 			},
 		},
 		{
@@ -78,6 +104,11 @@ func TestBackendCalculeEtTransmetToutesLesStatistiques(t *testing.T) {
 				BatterieMoyenne:     20,
 				BatterieMinimum:     backend.BatterieExtreme{Batterie: 10, ID: "car-1"},
 				BatterieMaximum:     backend.BatterieExtreme{Batterie: 30, ID: "car-2"},
+				StationsDisponibles: 0,
+				StationsSaturees:    1,
+				BornesOccupees:      1,
+				BornesDisponibles:   0,
+				TauxOccupation:      1,
 			},
 		},
 	}
@@ -102,7 +133,17 @@ func TestFrontendRecoitEtAfficheLesStatistiques(t *testing.T) {
 			{ID: "car-min", Status: api.CarMoving, BatteryKWh: 20},
 			{ID: "car-max", Status: api.CarCharging, BatteryKWh: 40},
 		},
-		Stations: []api.StationState{{ID: "station-1"}},
+		Stations: []api.StationState{
+			{
+				ID:     "station-1",
+				Status: "operational",
+				Pumps: []api.PumpState{
+					{ID: "p1", Status: "available"},
+					{ID: "p2", Status: "occupied"},
+					{ID: "p3", Status: "broken"},
+				},
+			},
+		},
 	}
 	close(snapshots)
 
@@ -134,6 +175,11 @@ func TestFrontendRecoitEtAfficheLesStatistiques(t *testing.T) {
 		"batterie_moyenne=30.00 kWh",
 		"batterie_minimum=20.00 kWh (ID=car-min)",
 		"batterie_maximum=40.00 kWh (ID=car-max)",
+		"stations_disponibles=1",
+		"stations_saturees=0",
+		"bornes_occupees=1",
+		"bornes_disponibles=1",
+		"taux_occupation=50.00%",
 	}
 	for _, attendu := range attendus {
 		if !strings.Contains(texte, attendu) {

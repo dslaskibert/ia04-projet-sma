@@ -15,6 +15,7 @@ func ConsommerSnapshots(snapshots <-chan api.SimulationSnapshot, resultats chan<
 	for snapshot := range snapshots {
 		circulation, vers_station, attente, charge, immobilisees, arrivees := NombreVoituresStatus(snapshot)
 		moyenne, minimum, maximum := ValeursBatteries(snapshot)
+		stationsDisponibles, stationsSaturees, bornesOccupees, bornesDisponibles, tauxOccupation := StatistiquesStations(snapshot)
 
 		resultats <- ResultatBackend{
 			Snapshot: snapshot,
@@ -30,6 +31,11 @@ func ConsommerSnapshots(snapshots <-chan api.SimulationSnapshot, resultats chan<
 				BatterieMoyenne:       moyenne,
 				BatterieMinimum:       minimum,
 				BatterieMaximum:       maximum,
+				StationsDisponibles:   stationsDisponibles,
+				StationsSaturees:      stationsSaturees,
+				BornesOccupees:        bornesOccupees,
+				BornesDisponibles:     bornesDisponibles,
+				TauxOccupation:        tauxOccupation,
 			},
 		}
 	}

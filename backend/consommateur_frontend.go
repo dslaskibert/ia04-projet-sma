@@ -7,7 +7,8 @@ func ConsommerResultatsFrontend(resultats <-chan ResultatBackend) {
 	for resultat := range resultats {
 		fmt.Printf(
 			`[frontend] tick=%d, statut=%s, voitures=%d, stations=%d, circulation=%d, vers_station=%d, attente=%d, charge=%d, immobilisees=%d, arrivees=%d,
-batterie_moyenne=%.2f kWh, batterie_minimum=%.2f kWh (ID=%s), batterie_maximum=%.2f kWh (ID=%s)
+[frontend] batterie_moyenne=%.2f kWh, batterie_minimum=%.2f kWh (ID=%s), batterie_maximum=%.2f kWh (ID=%s)
+[frontend] stations_disponibles=%d, stations_saturees=%d, bornes_occupees=%d, bornes_disponibles=%d, taux_occupation=%.2f%%
 
 `,
 			resultat.Snapshot.Simulation.Tick,
@@ -25,6 +26,11 @@ batterie_moyenne=%.2f kWh, batterie_minimum=%.2f kWh (ID=%s), batterie_maximum=%
 			resultat.Statistiques.BatterieMinimum.ID,
 			resultat.Statistiques.BatterieMaximum.Batterie,
 			resultat.Statistiques.BatterieMaximum.ID,
+			resultat.Statistiques.StationsDisponibles,
+			resultat.Statistiques.StationsSaturees,
+			resultat.Statistiques.BornesOccupees,
+			resultat.Statistiques.BornesDisponibles,
+			resultat.Statistiques.TauxOccupation*100,
 		)
 	}
 }

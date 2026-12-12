@@ -17,6 +17,11 @@ type Statistiques struct {
 	BatterieMoyenne       float64
 	BatterieMinimum       BatterieExtreme
 	BatterieMaximum       BatterieExtreme
+	StationsDisponibles   int
+	StationsSaturees      int
+	BornesOccupees        int
+	BornesDisponibles     int
+	TauxOccupation        float64
 }
 
 // CalculerNombreVoitures retourne le nombre de voitures dans la simulation.
@@ -88,4 +93,36 @@ func ValeursBatteries(snapshot api.SimulationSnapshot) (float64, BatterieExtreme
 	moyenne = moyenne / float64(len(snapshot.Cars))
 
 	return moyenne, minimum, maximum
+}
+
+func StatistiquesStations(snapshot api.SimulationSnapshot) (int, int, int, int, float64) {
+	var stationsDisponibles, stationsSaturees, bornesOccupees, bornesDisponibles int
+
+	for _, station := range snapshot.Stations {
+		bornesDisponiblesStation := 0
+
+		for _, borne := range station.Pumps {
+			switch borne.Status {
+			case "available":
+				bornesDisponibles++
+				bornesDisponiblesStation++
+			case "occupied":
+				bornesOccupees++
+			}
+		}
+
+		if bornesDisponiblesStation > 0 {
+			stationsDisponibles++
+		} else if station.Status == "operational" {
+			stationsSaturees++
+		}
+	}
+
+	var tauxOccupation float64
+	bornesEnFonctionnement := bornesDisponibles + bornesOccupees
+	if bornesEnFonctionnement > 0 {
+		tauxOccupation = float64(bornesOccupees) / float64(bornesEnFonctionnement)
+	}
+
+	return stationsDisponibles, stationsSaturees, bornesOccupees, bornesDisponibles, tauxOccupation
 }
