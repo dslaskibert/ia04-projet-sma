@@ -1,36 +1,183 @@
-export function ConfigurationPage() {
+import { useState } from 'react';
+import { CarsSection } from '../components/config/CarsSection';
+import { GeneralSection } from '../components/config/GeneralSection';
+import { GridSection } from '../components/config/GridSection';
+import { InfoBoardSection } from '../components/config/InfoBoardSection';
+import { MapSection } from '../components/config/MapSection';
+import { StationsSection } from '../components/config/StationsSection';
+import type { Config, GridConfig } from '../types';
+import {
+  CONFIG_PRESETS,
+  createDefaultGridConfig,
+  getPresetById,
+} from '../utils/configPresets';
+import type { PresetId } from '../utils/configPresets';
+import { validateConfig } from '../utils/validateConfig';
+
+interface ConfigurationPageProps {
+  presetId: PresetId;
+  config: Config;
+  onSelectPreset: (presetId: PresetId) => void;
+  onResetPreset: () => void;
+  onChangeConfig: (nextConfig: Config) => void;
+}
+
+export function ConfigurationPage({
+  presetId,
+  config,
+  onSelectPreset,
+  onResetPreset,
+  onChangeConfig,
+}: ConfigurationPageProps) {
+  const [savedGrid, setSavedGrid] = useState<GridConfig>(() =>
+    createDefaultGridConfig(),
+  );
+
+  const preset = getPresetById(presetId);
+  const errors = validateConfig(config);
+  const errorCount = Object.keys(errors).length;
+
+  const handleToggleGrid = (enabled: boolean) => {
+    if (!enabled) {
+      if (config.Grid) {
+        setSavedGrid({
+          ...config.Grid,
+          OffPeakHours: config.Grid.OffPeakHours
+            ? config.Grid.OffPeakHours.map(([s, e]) => [s, e])
+            : [],
+          PeakHours: config.Grid.PeakHours
+            ? config.Grid.PeakHours.map(([s, e]) => [s, e])
+            : [],
+        });
+      }
+      onChangeConfig({ ...config, Grid: null });
+      return;
+    }
+    onChangeConfig({
+      ...config,
+      Grid: {
+        ...savedGrid,
+        OffPeakHours: savedGrid.OffPeakHours
+          ? savedGrid.OffPeakHours.map(([s, e]) => [s, e])
+          : [],
+        PeakHours: savedGrid.PeakHours
+          ? savedGrid.PeakHours.map(([s, e]) => [s, e])
+          : [],
+      },
+    });
+  };
+
   return (
     <main className="page-panel">
       <h2>Configuration de la simulation</h2>
       <p className="hint">
-        Structure réservée à la configuration du scénario. Les formulaires
-        complets et la validation des paramètres du moteur seront implémentés à
-        l’étape 03.
+        Sélectionnez un scénario de référence issu du dépôt ou ajustez les
+        paramètres du moteur. La configuration est conservée localement lors de
+        la navigation.
       </p>
 
-      <div className="placeholder-box">
-        <strong>Sections de configuration prévues (contrat config.Config)</strong>
-        <ul className="placeholder-list">
-          <li>Paramètres généraux (graine, durée en ticks, heure de départ)</li>
-          <li>Carte (grille ou Compiègne, emplacements des stations)</li>
-          <li>Véhicules (effectif, batterie, consommation, vitesse, stratégie)</li>
-          <li>Stations (bornes, puissance, tarification, pannes)</li>
-          <li>Réseau électrique (capacité, tranches horaires, prix de gros)</li>
-          <li>Tableau d’information (mode, retard, bruit, rafraîchissement)</li>
-        </ul>
-      </div>
+      <section className="config-preset-bar" aria-label="Scénario prédéfini">
+        <div className="config-field config-preset-select">
+          <label htmlFor="cfg-preset">Scénario prédéfini</label>
+          <select
+            id="cfg-preset"
+            value={presetId}
+            onChange={(e) => onSelectPreset(e.target.value as PresetId)}
+          >
+            {CONFIG_PRESETS.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.label} ({item.sourceFile})
+              </option>
+            ))}
+          </select>
+          <span className="field-hint">{preset.description}</span>
+        </div>
 
-      <div className="page-actions">
-        <button
-          type="button"
-          className="active"
-          disabled
-          title="Le lancement depuis la configuration sera activé lors des étapes ultérieures"
-        >
-          Lancer la simulation
+        <button type="button" onClick={onResetPreset}>
+          Restaurer le scénario
         </button>
-        <span className="hint">Indisponible à l’étape 02</span>
-      </div>
+      </section>
+
+      <form
+        className="config-form"
+        noValidate
+        onSubmit={(e) => e.preventDefault()}
+      >
+        <GeneralSection
+          config={config}
+          errors={errors}
+          onChange={(patch) => onChangeConfig({ ...config, ...patch })}
+        />
+
+        <MapSection
+          map={config.Map}
+          errors={errors}
+          onChange={(nextMap) => onChangeConfig({ ...config, Map: nextMap })}
+        />
+
+        <CarsSection
+          cars={config.Cars}
+          errors={errors}
+          onChange={(nextCars) => onChangeConfig({ ...config, Cars: nextCars })}
+        />
+
+        <StationsSection
+          stations={config.Stations}
+          gridEnabled={Boolean(config.Grid)}
+          errors={errors}
+          onChange={(nextStations) =>
+            onChangeConfig({ ...config, Stations: nextStations })
+          }
+        />
+
+        <GridSection
+          grid={config.Grid}
+          errors={errors}
+          onToggle={handleToggleGrid}
+          onChange={(nextGrid) =>
+            onChangeConfig({ ...config, Grid: nextGrid })
+          }
+        />
+
+        <InfoBoardSection
+          infoBoard={config.InfoBoard}
+          errors={errors}
+          onChange={(nextInfoBoard) =>
+            onChangeConfig({ ...config, InfoBoard: nextInfoBoard })
+          }
+        />
+
+        <div className="config-footer-bar">
+          <div className="config-validation-status" role="status">
+            {errorCount === 0 ? (
+              <span className="status-valid">
+                Configuration valide selon les règles du moteur Go.
+              </span>
+            ) : (
+              <span className="status-invalid">
+                {errorCount === 1
+                  ? '1 erreur de validation à corriger.'
+                  : `${errorCount} erreurs de validation à corriger.`}
+              </span>
+            )}
+          </div>
+
+          <div className="page-actions">
+            <button
+              type="button"
+              className="active"
+              disabled
+              title="Le lancement de la simulation sera activé lors de l'intégration avec le backend Go (étapes 07 et 10)"
+            >
+              Lancer la simulation
+            </button>
+            <span className="hint">
+              Envoi au backend non encore connecté (prévu lors de l’intégration
+              HTTP/SSE).
+            </span>
+          </div>
+        </div>
+      </form>
     </main>
   );
 }

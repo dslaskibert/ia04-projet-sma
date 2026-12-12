@@ -2,7 +2,7 @@
 
 Interface web React + TypeScript pour le projet multi-agents **IA04** (UTC), destinée à visualiser et piloter la simulation Go d'un réseau urbain de bornes de recharge.
 
-> État actuel (**étape 02 — structure visuelle**) : mise en place de l'en-tête, de la navigation (`Configuration`, `Simulation`, `Résultats`), de la barre de contrôles et des zones réservées (carte, légende, statistiques, inspection, configuration et résultats) fidèles à la référence visuelle V4. Aucun serveur HTTP, client SSE ni moteur de simulation parallèle n'est implémenté.
+> État actuel (**étape 03 — configuration de la simulation**) : structure visuelle complète (GitLab Sans locale) et page `Configuration` fonctionnelle avec presets issus des YAML du dépôt, édition complète, validation locale alignée sur `config/config.go` et conservation de l'état lors de la navigation. Aucun serveur HTTP, client SSE ni moteur de simulation parallèle n'est implémenté.
 
 ## Technologies utilisées
 
@@ -73,6 +73,7 @@ frontend/
     ├── assets/
     │   └── fonts/gitlab-sans/    # Police GitLab Sans (WOFF2 + licence OFL-1.1)
     ├── components/
+    │   ├── config/               # Sections du formulaire de configuration (général, carte, véhicules, stations, réseau, tableau d'info)
     │   ├── Header.tsx            # En-tête et identification du projet
     │   ├── Navigation.tsx        # Navigation entre les trois pages principales
     │   ├── navigationItems.ts    # Définition des pages et entrées de navigation
@@ -84,8 +85,13 @@ frontend/
     │   └── carStatusMeta.ts      # Libellés et couleurs des statuts de véhicules
     ├── pages/
     │   ├── SimulationPage.tsx    # Page Simulation
-    │   ├── ConfigurationPage.tsx # Page Configuration (structure réservée étape 03)
+    │   ├── ConfigurationPage.tsx # Page Configuration (formulaire complet et validation locale)
     │   └── ResultsPage.tsx       # Page Résultats (structure réservée étape 09)
+    ├── utils/
+    │   ├── configPresets.ts      # Scénarios prédéfinis dérivés de configs/*.yaml
+    │   ├── configConversions.ts  # Conversions pourcentages <-> fractions sans bornage silencieux
+    │   ├── validateConfig.ts     # Validation locale alignée sur config/config.go
+    │   └── config.test.ts        # Tests des presets, conversions et validations
     ├── mocks/
     │   └── contracts.fixture.ts  # Fixtures statiques de développement et de test
     ├── styles/
@@ -104,7 +110,7 @@ frontend/
     └── main.tsx                  # Point de montage React
 ```
 
-Les dossiers additionnels (`hooks/`, `services/`, `utils/`) seront créés au fil des étapes suivantes lorsqu'ils auront un usage concret.
+Les dossiers additionnels (`hooks/`, `services/`) seront créés au fil des étapes suivantes lorsqu'ils auront un usage concret.
 
 ## Références aux contrats Go
 

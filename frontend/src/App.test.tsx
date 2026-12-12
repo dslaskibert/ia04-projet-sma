@@ -5,8 +5,10 @@ import { CAR_STATUS_ITEMS } from './components/carStatusMeta';
 import { NAV_ITEMS } from './components/navigationItems';
 import { StatsPanel } from './components/StatsPanel';
 import { minimalResultatBackend } from './mocks/contracts.fixture';
+import { ConfigurationPage } from './pages/ConfigurationPage';
+import { createConfigFromPreset } from './utils/configPresets';
 
-describe('Structure visuelle et navigation (Étape 02)', () => {
+describe('Structure visuelle, navigation et configuration', () => {
   it('affiche la page Simulation par défaut avec en-tête, barre de contrôles, carte, légende, statistiques et inspection', () => {
     const html = renderToStaticMarkup(<App />);
 
@@ -37,13 +39,47 @@ describe('Structure visuelle et navigation (Étape 02)', () => {
     expect(html).toContain('aria-label="Zoomer"');
   });
 
-  it('affiche la structure réservée de la page Configuration', () => {
-    const html = renderToStaticMarkup(<App initialPage="config" />);
+  it('affiche le formulaire de Configuration avec presets, sections et bouton Lancer désactivé', () => {
+    const html = renderToStaticMarkup(
+      <App initialPage="config" initialPresetId="minimal" />,
+    );
 
     expect(html).toContain('aria-current="page">Configuration<');
     expect(html).toContain('Configuration de la simulation');
+    expect(html).toContain('Grille simple (configs/minimal.yaml)');
+    expect(html).toContain('Compiègne — Centre-ville (configs/experience.yaml)');
+    expect(html).toContain('Compiègne — Grande carte (configs/compiegne_large.yaml)');
+    expect(html).toContain('Restaurer le scénario');
+    expect(html).toContain('Un tick correspond exactement à une minute simulée.');
+    expect(html).toContain('Paramètres généraux');
+    expect(html).toContain('Stations de recharge');
+    expect(html).toContain('Réseau électrique');
+    expect(html).toContain('Tableau d’information');
+    expect(html).toContain('Configuration valide selon les règles du moteur Go.');
     expect(html).toContain('Lancer la simulation');
     expect(html).not.toContain('Zone de la carte');
+  });
+
+  it('affiche les erreurs de validation près des champs lorsque la configuration est invalide', () => {
+    const invalid = createConfigFromPreset('experience');
+    invalid.MaxTicks = 0;
+    invalid.Cars.InitialBattery = 1.5;
+
+    const html = renderToStaticMarkup(
+      <ConfigurationPage
+        presetId="experience"
+        config={invalid}
+        onSelectPreset={() => undefined}
+        onResetPreset={() => undefined}
+        onChangeConfig={() => undefined}
+      />,
+    );
+
+    expect(html).toContain('2 erreurs de validation à corriger.');
+    expect(html).toContain('La durée doit être un entier strictement supérieur à 0.');
+    expect(html).toContain('La batterie initiale doit être comprise entre 0 % et 100 %.');
+    expect(html).toContain('Zone de Compiègne');
+    expect(html).not.toContain('data/compiegne.json" type="text"');
   });
 
   it('affiche la structure réservée de la page Résultats', () => {
