@@ -6,28 +6,364 @@
 
 body {
   margin: 0;
-  font-family: Arial, Helvetica, sans-serif;
-  line-height: 1.5;
-  color: #1f2924;
-  background-color: #f6f7f4;
+  font-family: var(--font-family-base);
+  font-size: var(--font-size-base);
+  color: var(--color-text);
+  background-color: var(--color-bg-page);
 }
 
-.app-shell {
-  max-width: 720px;
-  margin: 64px auto;
-  padding: 24px;
-  background-color: #ffffff;
-  border: 1px solid #d5dcd6;
-  border-radius: 6px;
+button,
+select,
+input,
+textarea {
+  font: inherit;
 }
 
-.app-shell h1 {
-  margin: 0 0 8px;
-  font-size: 1.5rem;
+table {
+  font-family: inherit;
 }
 
-.app-subtitle {
+button {
+  cursor: pointer;
+  border: 1px solid var(--color-border-control);
+  background-color: var(--color-bg-surface);
+  color: var(--color-text);
+  padding: 8px 13px;
+  border-radius: var(--radius-control);
+}
+
+button:hover:not(:disabled):not(.active) {
+  background-color: var(--color-bg-hover);
+}
+
+button.active {
+  background-color: var(--color-accent);
+  color: var(--color-accent-text);
+  border-color: var(--color-accent);
+}
+
+button:disabled,
+select:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+select {
+  border: 1px solid var(--color-border-control);
+  background-color: var(--color-bg-surface);
+  color: var(--color-text);
+  padding: 5px 8px;
+  border-radius: var(--radius-control);
+}
+
+/* En-tête et navigation */
+.app-header {
+  min-height: var(--header-height);
+  background-color: var(--color-header-bg);
+  color: var(--color-header-text);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 26px;
+}
+
+.app-brand {
+  display: flex;
+  align-items: center;
+}
+
+.app-brand strong {
+  font-size: var(--font-size-title);
+  line-height: 1.2;
+}
+
+.app-nav {
+  display: flex;
+  gap: 5px;
+}
+
+/* Barre de contrôles de la page Simulation */
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 24px;
+  background-color: var(--color-bg-surface);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.toolbar-speed {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.toolbar-spacer {
+  flex: 1;
+}
+
+.toolbar-tick {
+  font-variant-numeric: tabular-nums;
+}
+
+.toolbar-status {
+  color: var(--color-text-muted);
+}
+
+/* Disposition principale de la simulation */
+.sim-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--aside-width);
+  min-height: calc(100vh - 118px);
+}
+
+/* Panneau carte */
+.map-panel {
+  position: relative;
+  background-color: var(--color-bg-map);
+  overflow: hidden;
+  min-height: 580px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.map-label {
+  position: absolute;
+  top: 18px;
+  left: 18px;
+  background-color: var(--color-bg-overlay);
+  border: 1px solid var(--color-border-overlay);
+  padding: 12px;
+}
+
+.map-label b {
+  font-size: var(--font-size-h2);
+}
+
+.map-label small {
+  display: block;
+  margin-top: 5px;
+  color: var(--color-text-muted);
+}
+
+.map-placeholder {
+  background-color: var(--color-bg-overlay);
+  border: 1px dashed var(--color-border-overlay);
+  padding: 18px 22px;
+  max-width: 420px;
+  margin: 0 18px;
+  text-align: center;
+}
+
+.map-placeholder p {
+  margin: 0;
+}
+
+.map-placeholder .hint {
+  margin-top: 6px;
+}
+
+.map-zoom {
+  position: absolute;
+  bottom: 22px;
+  right: 20px;
+  display: flex;
+  gap: 4px;
+}
+
+.map-legend {
+  position: absolute;
+  bottom: 22px;
+  left: 18px;
+  max-width: calc(100% - 116px);
+  background-color: var(--color-bg-overlay);
+  padding: 10px;
+  border: 1px solid var(--color-border-overlay);
+  display: flex;
+  gap: 12px;
+  font-size: var(--font-size-small);
+  flex-wrap: wrap;
+}
+
+.status-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  margin-right: 5px;
+  vertical-align: middle;
+}
+
+/* Panneau latéral statistiques et inspection */
+.sim-aside {
+  background-color: var(--color-bg-aside);
+  border-left: 1px solid var(--color-border);
+  padding: 20px;
+}
+
+.sim-aside h2,
+.page-panel h2 {
+  font-size: var(--font-size-h2);
   margin: 0 0 16px;
-  color: #516159;
-  font-size: 0.95rem;
+}
+
+.sim-aside h3,
+.page-panel h3 {
+  font-size: var(--font-size-h3);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--color-text-muted);
+  margin: 22px 0 10px;
+  border-bottom: 1px solid var(--color-border-section);
+  padding-bottom: 8px;
+}
+
+.stats-summary {
+  display: flex;
+  gap: 30px;
+}
+
+.stats-big {
+  font-size: var(--font-size-kpi);
+  font-weight: bold;
+  font-variant-numeric: tabular-nums;
+}
+
+.stats-summary small {
+  display: block;
+  color: var(--color-text-muted);
+  margin-top: 4px;
+}
+
+.status-bar {
+  height: 9px;
+  background-color: var(--color-bg-bar-track);
+  display: flex;
+  margin: 12px 0;
+}
+
+.status-bar span {
+  height: 100%;
+}
+
+.metric-row {
+  display: flex;
+  justify-content: space-between;
+  padding: 7px 0;
+  gap: 10px;
+}
+
+.metric-row b {
+  font-variant-numeric: tabular-nums;
+}
+
+.hint {
+  color: var(--color-text-hint);
+  font-size: var(--font-size-small);
+  line-height: 1.5;
+}
+
+.aside-footer {
+  font-size: var(--font-size-footer);
+  color: var(--color-text-footer);
+  margin-top: 18px;
+}
+
+/* Pages Configuration et Résultats */
+.page-panel {
+  padding: 30px;
+  max-width: 900px;
+  margin: 0 auto;
+}
+
+.placeholder-box {
+  background-color: var(--color-bg-surface);
+  border: 1px solid var(--color-border);
+  padding: 18px 20px;
+  margin: 18px 0;
+}
+
+.placeholder-list {
+  margin: 10px 0 0;
+  padding-left: 20px;
+  line-height: 1.7;
+}
+
+.page-actions {
+  margin-top: 18px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.chart-placeholder {
+  width: 100%;
+  height: 240px;
+  background-color: var(--color-bg-surface);
+  border: 1px solid var(--color-border);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 16px;
+  margin-bottom: 18px;
+}
+
+.chart-placeholder p {
+  margin: 0;
+}
+
+.chart-placeholder .hint {
+  margin-top: 6px;
+}
+
+.results-table {
+  border-collapse: collapse;
+  width: 100%;
+  background-color: var(--color-bg-surface);
+}
+
+.results-table th,
+.results-table td {
+  padding: 12px;
+  border-bottom: 1px solid var(--color-border-table);
+  text-align: left;
+}
+
+.results-empty {
+  color: var(--color-text-hint);
+}
+
+@media (max-width: 760px) {
+  .app-header {
+    padding: 10px;
+    height: auto;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  .toolbar {
+    flex-wrap: wrap;
+    padding: 12px 14px;
+  }
+
+  .sim-main {
+    grid-template-columns: 1fr;
+  }
+
+  .map-panel {
+    min-height: 480px;
+  }
+
+  .sim-aside {
+    border-left: 0;
+    border-top: 1px solid var(--color-border);
+  }
+
+  .page-panel {
+    padding: 20px 14px;
+  }
 }

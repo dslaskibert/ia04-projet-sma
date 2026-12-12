@@ -2,7 +2,7 @@
 
 Interface web React + TypeScript pour le projet multi-agents **IA04** (UTC), destinée à visualiser et piloter la simulation Go d'un réseau urbain de bornes de recharge.
 
-> Ce dépôt correspond à l'**étape 01 (fondation du frontend)** : initialisation du projet, mise en place des contrats TypeScript alignés sur le code Go réel et page d'accueil minimale. Aucun serveur HTTP, client SSE ni moteur de simulation parallèle n'est implémenté à cette étape.
+> État actuel (**étape 02 — structure visuelle**) : mise en place de l'en-tête, de la navigation (`Configuration`, `Simulation`, `Résultats`), de la barre de contrôles et des zones réservées (carte, légende, statistiques, inspection, configuration et résultats) fidèles à la référence visuelle V4. Aucun serveur HTTP, client SSE ni moteur de simulation parallèle n'est implémenté.
 
 ## Technologies utilisées
 
@@ -70,10 +70,28 @@ frontend/
 ├── vite.config.ts
 ├── README.md
 └── src/
+    ├── assets/
+    │   └── fonts/gitlab-sans/    # Police GitLab Sans (WOFF2 + licence OFL-1.1)
+    ├── components/
+    │   ├── Header.tsx            # En-tête et identification du projet
+    │   ├── Navigation.tsx        # Navigation entre les trois pages principales
+    │   ├── navigationItems.ts    # Définition des pages et entrées de navigation
+    │   ├── SimulationToolbar.tsx # Barre de contrôles et informations d'exécution
+    │   ├── MapPanel.tsx          # Zone principale réservée à la carte et au zoom
+    │   ├── Legend.tsx            # Légende des 6 états des véhicules
+    │   ├── StatsPanel.tsx        # Panneau latéral des statistiques (contrat Statistiques)
+    │   ├── InspectorPanel.tsx    # Zone réservée à l'inspection d'un agent
+    │   └── carStatusMeta.ts      # Libellés et couleurs des statuts de véhicules
+    ├── pages/
+    │   ├── SimulationPage.tsx    # Page Simulation
+    │   ├── ConfigurationPage.tsx # Page Configuration (structure réservée étape 03)
+    │   └── ResultsPage.tsx       # Page Résultats (structure réservée étape 09)
     ├── mocks/
     │   └── contracts.fixture.ts  # Fixtures statiques de développement et de test
     ├── styles/
-    │   └── app.css               # Feuille de styles CSS conventionnelle
+    │   ├── fonts.css             # Déclarations @font-face (GitLab Sans locale)
+    │   ├── tokens.css            # Variables CSS (palette, typographie, dimensions V4)
+    │   └── app.css               # Styles globaux et mise en page conventionnelle
     ├── types/
     │   ├── snapshot.ts           # Contrats issus de api/types.go (SimulationSnapshot, agents, métriques)
     │   ├── map.ts                # Contrats de carte (MapDefinition, MapNode, MapEdge), indépendants des snapshots
@@ -81,12 +99,12 @@ frontend/
     │   ├── config.ts             # Contrats issus de config/config.go (Config et sous-structures)
     │   ├── index.ts              # Point d'entrée unique des types
     │   └── contracts.test.ts     # Tests de cohérence des contrats et fixtures
-    ├── App.tsx                   # Page d'accueil minimale
-    ├── App.test.tsx              # Test de rendu minimal
+    ├── App.tsx                   # Orchestration simple de la navigation
+    ├── App.test.tsx              # Tests de structure visuelle et de navigation
     └── main.tsx                  # Point de montage React
 ```
 
-Les dossiers additionnels (`components/`, `pages/`, `hooks/`, `services/`, `utils/`) seront créés au fil des étapes suivantes lorsqu'ils auront un usage concret.
+Les dossiers additionnels (`hooks/`, `services/`, `utils/`) seront créés au fil des étapes suivantes lorsqu'ils auront un usage concret.
 
 ## Références aux contrats Go
 

@@ -1,0 +1,50 @@
+:root {
+  /* Palette principale issue de la référence visuelle V4 */
+  --color-bg-page: #f5f5f0;
+  --color-bg-surface: #ffffff;
+  --color-bg-aside: #fafaf7;
+  --color-bg-map: #e1e7d8;
+  --color-bg-overlay: #fffef7;
+  --color-bg-bar-track: #e1e5dc;
+  --color-bg-hover: #e4eae2;
+
+  --color-header-bg: #263d34;
+  --color-header-text: #ffffff;
+
+  --color-accent: #37674e;
+  --color-accent-text: #ffffff;
+
+  --color-text: #26332e;
+  --color-text-muted: #65736a;
+  --color-text-hint: #68776d;
+  --color-text-footer: #69766b;
+
+  --color-border: #cbd1c7;
+  --color-border-control: #a9b3aa;
+  --color-border-overlay: #aab5a6;
+  --color-border-section: #d8ddd4;
+  --color-border-table: #dddddd;
+
+  /* Couleurs des statuts de véhicules (alignées sur CarStatus et HTML V4) */
+  --color-status-moving: #3979a5;
+  --color-status-to-station: #775b9b;
+  --color-status-queued: #d69b31;
+  --color-status-charging: #38845b;
+  --color-status-stranded: #b74b43;
+  --color-status-arrived: #8b948a;
+
+  /* Typographie */
+  --font-family-base: 'GitLab Sans', Arial, sans-serif;
+  --font-size-base: 14px;
+  --font-size-title: 19px;
+  --font-size-h2: 17px;
+  --font-size-h3: 13px;
+  --font-size-small: 12px;
+  --font-size-footer: 11px;
+  --font-size-kpi: 30px;
+
+  /* Dimensions et espacements */
+  --header-height: 64px;
+  --aside-width: 310px;
+  --radius-control: 3px;
+}

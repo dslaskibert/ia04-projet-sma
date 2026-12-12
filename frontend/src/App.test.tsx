@@ -1,13 +1,77 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { App } from './App';
+import { CAR_STATUS_ITEMS } from './components/carStatusMeta';
+import { NAV_ITEMS } from './components/navigationItems';
+import { StatsPanel } from './components/StatsPanel';
+import { minimalResultatBackend } from './mocks/contracts.fixture';
 
-describe('App', () => {
-  it("affiche l'écran minimal de démarrage en français", () => {
+describe('Structure visuelle et navigation (Étape 02)', () => {
+  it('affiche la page Simulation par défaut avec en-tête, barre de contrôles, carte, légende, statistiques et inspection', () => {
     const html = renderToStaticMarkup(<App />);
 
     expect(html).toContain('Simulation de véhicules électriques');
-    expect(html).toContain('IA04');
-    expect(html).toContain('Application frontend initialisée');
+    expect(html).not.toContain('IA04 · Systèmes multi-agents · UTC');
+    expect(html).toContain('Configuration');
+    expect(html).toContain('Simulation');
+    expect(html).toContain('Résultats');
+    expect(html).toContain('aria-current="page">Simulation<');
+    expect(html).toContain('Réseau routier');
+    expect(html).toContain('État de la simulation');
+    expect(html).toContain('Agent sélectionné');
+
+    for (const item of CAR_STATUS_ITEMS) {
+      expect(html).toContain(item.label);
+    }
+  });
+
+  it('désactive les contrôles non encore implémentés sur la page Simulation', () => {
+    const html = renderToStaticMarkup(<App initialPage="simulation" />);
+
+    expect(html).toContain('disabled=""');
+    expect(html).toContain('▶ Lire');
+    expect(html).toContain('Tick suivant');
+    expect(html).toContain('Réinitialiser');
+    expect(html).toContain('Vitesse de lecture');
+    expect(html).toContain('aria-label="Dézoomer"');
+    expect(html).toContain('aria-label="Zoomer"');
+  });
+
+  it('affiche la structure réservée de la page Configuration', () => {
+    const html = renderToStaticMarkup(<App initialPage="config" />);
+
+    expect(html).toContain('aria-current="page">Configuration<');
+    expect(html).toContain('Configuration de la simulation');
+    expect(html).toContain('Lancer la simulation');
+    expect(html).not.toContain('Zone de la carte');
+  });
+
+  it('affiche la structure réservée de la page Résultats', () => {
+    const html = renderToStaticMarkup(<App initialPage="results" />);
+
+    expect(html).toContain('aria-current="page">Résultats<');
+    expect(html).toContain('Résultats par tick');
+    expect(html).toContain('Batterie moyenne (kWh)');
+    expect(html).toContain('Aucun résultat enregistré pour le moment.');
+    expect(html).not.toContain('Zone de la carte');
+  });
+
+  it('expose exactement les trois entrées de navigation prévues par la référence V4', () => {
+    expect(NAV_ITEMS.map((item) => item.label)).toEqual([
+      'Configuration',
+      'Simulation',
+      'Résultats',
+    ]);
+  });
+
+  it('affiche les valeurs du contrat Statistiques sans recalcul côté frontend lorsqu’une fixture est fournie', () => {
+    const html = renderToStaticMarkup(
+      <StatsPanel statistiques={minimalResultatBackend.Statistiques} />,
+    );
+
+    expect(html).toContain('26.0 kWh');
+    expect(html).toContain('12.0 kWh · car-3');
+    expect(html).toContain('48.0 kWh · car-1');
+    expect(html).toContain('50.0 %');
   });
 });

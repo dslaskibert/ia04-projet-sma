@@ -1,16 +1,24 @@
-import './styles/app.css';
+import { useState } from 'react';
+import { Header } from './components/Header';
+import type { AppPage } from './components/navigationItems';
+import { ConfigurationPage } from './pages/ConfigurationPage';
+import { ResultsPage } from './pages/ResultsPage';
+import { SimulationPage } from './pages/SimulationPage';
 
-export function App() {
+interface AppProps {
+  initialPage?: AppPage;
+}
+
+export function App({ initialPage = 'simulation' }: AppProps) {
+  const [currentPage, setCurrentPage] = useState<AppPage>(initialPage);
+
   return (
-    <main className="app-shell">
-      <h1>Simulation de véhicules électriques</h1>
-      <p className="app-subtitle">IA04 · Systèmes multi-agents · UTC</p>
-      <p>
-        Application frontend initialisée avec React, TypeScript et Vite. Les
-        contrats de données du moteur et du backend Go sont prêts pour les
-        étapes suivantes.
-      </p>
-    </main>
+    <>
+      <Header currentPage={currentPage} onNavigate={setCurrentPage} />
+      {currentPage === 'config' && <ConfigurationPage />}
+      {currentPage === 'simulation' && <SimulationPage />}
+      {currentPage === 'results' && <ResultsPage />}
+    </>
   );
 }
 
