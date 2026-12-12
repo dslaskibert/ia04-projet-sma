@@ -28,7 +28,7 @@ describe('Structure visuelle, navigation et configuration', () => {
     }
   });
 
-  it('désactive les contrôles non encore implémentés sur la page Simulation', () => {
+  it('désactive les contrôles pendant le chargement initial avant disponibilité des snapshots', () => {
     const html = renderToStaticMarkup(<App initialPage="simulation" />);
 
     expect(html).toContain('disabled=""');

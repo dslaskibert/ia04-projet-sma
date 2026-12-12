@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import type { MapDefinition } from '../types';
+import type { MapDefinition, SimulationSnapshot } from '../types';
 import {
   clampZoom,
   createFittedCamera,
@@ -14,6 +14,8 @@ import { MapCanvas } from './MapCanvas';
 
 interface MapPanelProps {
   map: MapDefinition | null;
+  snapshot?: SimulationSnapshot | null;
+  previousSnapshot?: SimulationSnapshot | null;
   title?: string;
   subtitle?: string;
   attribution?: MapAttribution;
@@ -25,6 +27,8 @@ const BUTTON_ZOOM_STEP = 1.25;
 
 export function MapPanel({
   map,
+  snapshot = null,
+  previousSnapshot = null,
   title = 'Réseau routier',
   subtitle = 'Mode démonstration · moteur non connecté',
   attribution,
@@ -88,6 +92,8 @@ export function MapPanel({
         indexedMap={indexedMap}
         camera={camera}
         onCameraChange={setCamera}
+        snapshot={snapshot}
+        previousSnapshot={previousSnapshot}
         ariaLabel={`Carte du réseau routier — ${title}`}
       />
 
@@ -99,6 +105,9 @@ export function MapPanel({
             {nodeCount.toLocaleString('fr-FR')} nœuds ·{' '}
             {edgeCount.toLocaleString('fr-FR')} voies · zoom{' '}
             {camera.zoom.toFixed(1).replace('.', ',')}×
+            {snapshot
+              ? ` · ${snapshot.cars.length} véh. · ${snapshot.stations.length} st.`
+              : ''}
           </small>
         )}
       </div>

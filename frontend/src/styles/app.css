@@ -110,6 +110,24 @@ select {
   color: var(--color-text-muted);
 }
 
+.demo-notice-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 24px;
+  background-color: var(--color-bg-overlay);
+  border-bottom: 1px solid var(--color-border);
+  font-size: 13px;
+  color: var(--color-text);
+}
+
+.demo-notice-error {
+  background-color: var(--color-error-bg);
+  color: var(--color-error);
+}
+
 /* Disposition principale de la simulation */
 .sim-main {
   display: grid;
@@ -152,6 +170,7 @@ select {
   top: 18px;
   left: 18px;
   z-index: 2;
+  max-width: 340px;
   background-color: var(--color-bg-overlay);
   border: 1px solid var(--color-border-overlay);
   padding: 12px;

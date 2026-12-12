@@ -47,7 +47,13 @@ export function App({
           onChangeConfig={setConfig}
         />
       )}
-      {currentPage === 'simulation' && <SimulationPage mapConfig={config.Map} />}
+      {currentPage === 'simulation' && (
+        <SimulationPage
+          presetId={presetId}
+          config={config}
+          onResetPreset={handleResetPreset}
+        />
+      )}
       {currentPage === 'results' && <ResultsPage />}
     </>
   );

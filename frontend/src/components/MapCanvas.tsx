@@ -1,4 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
+import type { SimulationSnapshot } from '../types';
+import { computeAgentScene } from '../utils/agentLayout';
+import type { AgentHitTarget } from '../utils/agentLayout';
+import { renderAgentsCanvas } from '../utils/agentRenderer';
 import {
   computeBaseScale,
   panCameraByScreenDelta,
@@ -6,12 +10,15 @@ import {
 } from '../utils/mapGeometry';
 import type { CameraState, IndexedMap, ViewportSize } from '../utils/mapGeometry';
 import { renderMapCanvas } from '../utils/mapRenderer';
+import { validateSnapshotMapCompatibility } from '../utils/snapshotPlayback';
 
 interface MapCanvasProps {
   indexedMap: IndexedMap | null;
   camera: CameraState;
   onCameraChange: (nextCamera: CameraState) => void;
   onViewportChange?: (viewport: ViewportSize) => void;
+  snapshot?: SimulationSnapshot | null;
+  previousSnapshot?: SimulationSnapshot | null;
   ariaLabel?: string;
 }
 
@@ -22,9 +29,12 @@ export function MapCanvas({
   camera,
   onCameraChange,
   onViewportChange,
+  snapshot = null,
+  previousSnapshot = null,
   ariaLabel = 'Carte du réseau routier',
 }: MapCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const hitTargetsRef = useRef<AgentHitTarget[]>([]);
   const [viewport, setViewport] = useState<ViewportSize>({ width: 0, height: 0 });
   const [isDragging, setIsDragging] = useState(false);
 
@@ -124,7 +134,9 @@ export function MapCanvas({
     return () => canvas.removeEventListener('wheel', handleWheel);
   }, []);
 
-  // Rendu à la demande via requestAnimationFrame (aucune boucle continue)
+  // Rendu à la demande via requestAnimationFrame :
+  // 1) géométrie statique (Path2D mis en cache)
+  // 2) couche dynamique des agents (stations puis véhicules)
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || viewport.width <= 0 || viewport.height <= 0) {
@@ -148,15 +160,33 @@ export function MapCanvas({
 
       if (indexedMap) {
         renderMapCanvas(ctx, indexedMap, camera, viewport, dpr);
+
+        if (
+          snapshot &&
+          validateSnapshotMapCompatibility(snapshot, indexedMap).compatible
+        ) {
+          const scene = computeAgentScene(
+            snapshot,
+            previousSnapshot,
+            indexedMap,
+            camera,
+            viewport,
+          );
+          renderAgentsCanvas(ctx, scene, dpr);
+          hitTargetsRef.current = scene.hitTargets;
+        } else {
+          hitTargetsRef.current = [];
+        }
       } else {
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         ctx.fillStyle = '#e1e7d8';
         ctx.fillRect(0, 0, viewport.width, viewport.height);
+        hitTargetsRef.current = [];
       }
     });
 
     return () => window.cancelAnimationFrame(frameId);
-  }, [indexedMap, camera, viewport]);
+  }, [indexedMap, camera, viewport, snapshot, previousSnapshot]);
 
   const handlePointerDown = (event: React.PointerEvent<HTMLCanvasElement>) => {
     if (event.button !== 0 || !indexedMap?.bounds) {

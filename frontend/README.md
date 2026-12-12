@@ -2,7 +2,7 @@
 
 Interface web React + TypeScript pour le projet multi-agents **IA04** (UTC), destinée à visualiser et piloter la simulation Go d'un réseau urbain de bornes de recharge.
 
-> État actuel (**étape 04 — affichage des cartes**) : structure visuelle complète (GitLab Sans locale), page `Configuration` fonctionnelle avec validation locale et rendu cartographique Canvas 2D interactif (zoom, déplacement, recentrage) pour la grille et les deux cartes réelles de Compiègne exportées depuis le moteur Go. Aucun agent graphique, serveur HTTP ni client SSE n'est implémenté.
+> État actuel (**étape 05 — visualisation des agents**) : rendu Canvas 2D des véhicules (vus de dessus, colorés par état, orientés) et des stations de recharge (bornes individuelles, files d'attente, statut opérationnel / hors service) à partir de séquences réelles de snapshots exportées depuis le moteur Go, avec lecture locale (Lire, Pause, Tick suivant, Réinitialiser, vitesse). Aucune inspection détaillée, calcul statistique backend, serveur HTTP ni client SSE n'est implémenté.
 
 ## Technologies utilisées
 
@@ -89,6 +89,9 @@ frontend/
     │   ├── ConfigurationPage.tsx # Page Configuration (formulaire complet et validation locale)
     │   └── ResultsPage.tsx       # Page Résultats (structure réservée étape 09)
     ├── utils/
+    │   ├── agentLayout.ts        # Positionnement visuel, associations bornes/files, orientation et hit targets
+    │   ├── agentRenderer.ts      # Rendu Canvas 2D des véhicules et stations de recharge
+    │   ├── agents.test.ts        # Tests des agents, associations, lecture et compatibilité
     │   ├── configPresets.ts      # Scénarios prédéfinis dérivés de configs/*.yaml
     │   ├── configConversions.ts  # Conversions pourcentages <-> fractions sans bornage silencieux
     │   ├── validateConfig.ts     # Validation locale alignée sur config/config.go
@@ -96,12 +99,15 @@ frontend/
     │   ├── mapGeometry.ts        # Bornes, indexation O(1), caméra et conversions monde <-> Canvas
     │   ├── mapLoader.ts          # Chargement dynamique des fixtures et générateur temporaire de grille
     │   ├── mapRenderer.ts        # Rendu Canvas 2D des voies (Path2D mis en cache)
-    │   └── map.test.ts           # Tests de géométrie, caméra, fixtures et génération de grille
+    │   ├── map.test.ts           # Tests de géométrie, caméra, fixtures et génération de grille
+    │   └── snapshotPlayback.ts   # Chargement dynamique, compatibilité et machine d'états de lecture locale
     ├── hooks/
-    │   └── useDemoMap.ts         # Chargement à la demande et mise en cache des cartes de démonstration
+    │   ├── useDemoMap.ts         # Chargement à la demande et mise en cache des cartes de démonstration
+    │   └── useDemoPlayback.ts    # Chargement à la demande et lecture locale des snapshots de démonstration
     ├── mocks/
     │   ├── contracts.fixture.ts  # Fixtures statiques de développement et de test
-    │   └── maps/                 # Fixtures MapDefinition réelles exportées depuis cmd/simulation
+    │   ├── maps/                 # Fixtures MapDefinition réelles exportées depuis cmd/simulation
+    │   └── demos/                # Séquences réelles de SimulationSnapshot exportées depuis le moteur Go
     ├── styles/
     │   ├── fonts.css             # Déclarations @font-face (GitLab Sans locale)
     │   ├── tokens.css            # Variables CSS (palette, typographie, dimensions V4)
@@ -125,6 +131,8 @@ Le dossier additionnel `services/` sera créé lors de l'étape d'intégration H
 Les trois fixtures stockées dans `src/mocks/maps/` (`minimal.map.json`, `compiegne-center.map.json`, `compiegne-large.map.json`) sont issues directement de `simu.MapDefinition()` via le mécanisme existant dans `cmd/simulation/main.go` (option `-snapshots=true`, écriture de `snapshots/map.json`), puis compactées sans aucune modification des données.
 
 Les données géographiques des deux cartes de Compiègne proviennent d'**OpenStreetMap** (licence **ODbL 1.0**, `© Contributeurs OpenStreetMap`, https://www.openstreetmap.org/copyright), mentionnée discrètement dans l'interface lors de l'affichage de ces deux cartes.
+
+Les séquences de snapshots dans `src/mocks/demos/` (`minimal.snapshots.json`, `experience.snapshots.json`, `compiegne-large.snapshots.json`) ont été exécutées directement par le moteur Go (`simulation.NewSimu` + `SetObserver` + snapshot final `completed`), sans modification des valeurs produites. Pour éviter de versionner plusieurs dizaines de mégaoctets, les séquences de Compiègne correspondent aux 25 premiers ticks réels (+ snapshot terminal `completed`), tout en conservant l'intégralité de la flotte et des stations des scénarios d'origine (80 véhicules / 4 stations et 150 véhicules / 8 stations).
 
 Pour les régénérer depuis la racine du dépôt :
 
