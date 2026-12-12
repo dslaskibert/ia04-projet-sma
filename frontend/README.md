@@ -2,7 +2,7 @@
 
 Interface web React + TypeScript pour le projet multi-agents **IA04** (UTC), destinée à visualiser et piloter la simulation Go d'un réseau urbain de bornes de recharge.
 
-> État actuel (**étape 03 — configuration de la simulation**) : structure visuelle complète (GitLab Sans locale) et page `Configuration` fonctionnelle avec presets issus des YAML du dépôt, édition complète, validation locale alignée sur `config/config.go` et conservation de l'état lors de la navigation. Aucun serveur HTTP, client SSE ni moteur de simulation parallèle n'est implémenté.
+> État actuel (**étape 04 — affichage des cartes**) : structure visuelle complète (GitLab Sans locale), page `Configuration` fonctionnelle avec validation locale et rendu cartographique Canvas 2D interactif (zoom, déplacement, recentrage) pour la grille et les deux cartes réelles de Compiègne exportées depuis le moteur Go. Aucun agent graphique, serveur HTTP ni client SSE n'est implémenté.
 
 ## Technologies utilisées
 
@@ -78,7 +78,8 @@ frontend/
     │   ├── Navigation.tsx        # Navigation entre les trois pages principales
     │   ├── navigationItems.ts    # Définition des pages et entrées de navigation
     │   ├── SimulationToolbar.tsx # Barre de contrôles et informations d'exécution
-    │   ├── MapPanel.tsx          # Zone principale réservée à la carte et au zoom
+    │   ├── MapCanvas.tsx         # Composant Canvas 2D réutilisable (zoom molette, déplacement, DPR)
+    │   ├── MapPanel.tsx          # Panneau carte, contrôles cartographiques et légende
     │   ├── Legend.tsx            # Légende des 6 états des véhicules
     │   ├── StatsPanel.tsx        # Panneau latéral des statistiques (contrat Statistiques)
     │   ├── InspectorPanel.tsx    # Zone réservée à l'inspection d'un agent
@@ -91,9 +92,16 @@ frontend/
     │   ├── configPresets.ts      # Scénarios prédéfinis dérivés de configs/*.yaml
     │   ├── configConversions.ts  # Conversions pourcentages <-> fractions sans bornage silencieux
     │   ├── validateConfig.ts     # Validation locale alignée sur config/config.go
-    │   └── config.test.ts        # Tests des presets, conversions et validations
+    │   ├── config.test.ts        # Tests des presets, conversions et validations
+    │   ├── mapGeometry.ts        # Bornes, indexation O(1), caméra et conversions monde <-> Canvas
+    │   ├── mapLoader.ts          # Chargement dynamique des fixtures et générateur temporaire de grille
+    │   ├── mapRenderer.ts        # Rendu Canvas 2D des voies (Path2D mis en cache)
+    │   └── map.test.ts           # Tests de géométrie, caméra, fixtures et génération de grille
+    ├── hooks/
+    │   └── useDemoMap.ts         # Chargement à la demande et mise en cache des cartes de démonstration
     ├── mocks/
-    │   └── contracts.fixture.ts  # Fixtures statiques de développement et de test
+    │   ├── contracts.fixture.ts  # Fixtures statiques de développement et de test
+    │   └── maps/                 # Fixtures MapDefinition réelles exportées depuis cmd/simulation
     ├── styles/
     │   ├── fonts.css             # Déclarations @font-face (GitLab Sans locale)
     │   ├── tokens.css            # Variables CSS (palette, typographie, dimensions V4)
@@ -110,7 +118,26 @@ frontend/
     └── main.tsx                  # Point de montage React
 ```
 
-Les dossiers additionnels (`hooks/`, `services/`) seront créés au fil des étapes suivantes lorsqu'ils auront un usage concret.
+Le dossier additionnel `services/` sera créé lors de l'étape d'intégration HTTP/SSE.
+
+## Origine et régénération des fixtures cartographiques
+
+Les trois fixtures stockées dans `src/mocks/maps/` (`minimal.map.json`, `compiegne-center.map.json`, `compiegne-large.map.json`) sont issues directement de `simu.MapDefinition()` via le mécanisme existant dans `cmd/simulation/main.go` (option `-snapshots=true`, écriture de `snapshots/map.json`), puis compactées sans aucune modification des données.
+
+Les données géographiques des deux cartes de Compiègne proviennent d'**OpenStreetMap** (licence **ODbL 1.0**, `© Contributeurs OpenStreetMap`, https://www.openstreetmap.org/copyright), mentionnée discrètement dans l'interface lors de l'affichage de ces deux cartes.
+
+Pour les régénérer depuis la racine du dépôt :
+
+```bash
+go run ./cmd/simulation -config configs/minimal.yaml -snapshots=true
+# Copier et compacter snapshots/map.json vers frontend/src/mocks/maps/minimal.map.json
+
+go run ./cmd/simulation -config configs/experience.yaml -snapshots=true
+# Copier et compacter snapshots/map.json vers frontend/src/mocks/maps/compiegne-center.map.json
+
+go run ./cmd/simulation -config configs/compiegne_large.yaml -snapshots=true
+# Copier et compacter snapshots/map.json vers frontend/src/mocks/maps/compiegne-large.map.json
+```
 
 ## Références aux contrats Go
 

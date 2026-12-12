@@ -1,32 +1,172 @@
+import { useMemo, useState } from 'react';
+import type { MapDefinition } from '../types';
+import {
+  clampZoom,
+  createFittedCamera,
+  indexMapDefinition,
+  MAX_ZOOM,
+  MIN_ZOOM,
+} from '../utils/mapGeometry';
+import type { CameraState, IndexedMap } from '../utils/mapGeometry';
+import type { MapAttribution } from '../utils/mapLoader';
 import { Legend } from './Legend';
+import { MapCanvas } from './MapCanvas';
 
-export function MapPanel() {
-  const zoomHint = "Le zoom sera disponible lors de l'affichage de la carte (étape 04)";
+interface MapPanelProps {
+  map: MapDefinition | null;
+  title?: string;
+  subtitle?: string;
+  attribution?: MapAttribution;
+  loading?: boolean;
+  error?: string | null;
+}
+
+const BUTTON_ZOOM_STEP = 1.25;
+
+export function MapPanel({
+  map,
+  title = 'Réseau routier',
+  subtitle = 'Mode démonstration · moteur non connecté',
+  attribution,
+  loading = false,
+  error = null,
+}: MapPanelProps) {
+  const indexedMap = useMemo<IndexedMap | null>(
+    () => (map ? indexMapDefinition(map) : null),
+    [map],
+  );
+
+  const [cameraEntry, setCameraEntry] = useState<{
+    map: IndexedMap | null;
+    camera: CameraState;
+  }>(() => ({
+    map: indexedMap,
+    camera: createFittedCamera(indexedMap?.bounds ?? null),
+  }));
+
+  const camera =
+    cameraEntry.map === indexedMap
+      ? cameraEntry.camera
+      : createFittedCamera(indexedMap?.bounds ?? null);
+
+  const setCamera = (nextCamera: CameraState) => {
+    setCameraEntry({ map: indexedMap, camera: nextCamera });
+  };
+
+  const hasGeometry = Boolean(indexedMap?.bounds);
+
+  const handleZoomIn = () => {
+    if (!hasGeometry) {
+      return;
+    }
+    setCamera({
+      ...camera,
+      zoom: clampZoom(camera.zoom * BUTTON_ZOOM_STEP),
+    });
+  };
+
+  const handleZoomOut = () => {
+    if (!hasGeometry) {
+      return;
+    }
+    setCamera({
+      ...camera,
+      zoom: clampZoom(camera.zoom / BUTTON_ZOOM_STEP),
+    });
+  };
+
+  const handleResetView = () => {
+    setCamera(createFittedCamera(indexedMap?.bounds ?? null));
+  };
+
+  const nodeCount = indexedMap?.definition.nodes.length ?? 0;
+  const edgeCount = indexedMap?.edges.length ?? 0;
 
   return (
     <section className="map-panel" aria-label="Zone de la carte">
+      <MapCanvas
+        indexedMap={indexedMap}
+        camera={camera}
+        onCameraChange={setCamera}
+        ariaLabel={`Carte du réseau routier — ${title}`}
+      />
+
       <div className="map-label">
-        <b>Réseau routier</b>
-        <small>Zone réservée à la carte et aux agents</small>
+        <b>{title}</b>
+        <small>{subtitle}</small>
+        {hasGeometry && (
+          <small className="map-meta">
+            {nodeCount.toLocaleString('fr-FR')} nœuds ·{' '}
+            {edgeCount.toLocaleString('fr-FR')} voies · zoom{' '}
+            {camera.zoom.toFixed(1).replace('.', ',')}×
+          </small>
+        )}
       </div>
 
-      <div className="map-placeholder">
-        <p>
-          <strong>Espace réservé à la carte de simulation</strong>
-        </p>
-        <p className="hint">
-          Le rendu cartographique (étape 04) et les véhicules / stations
-          (étape 05) seront affichés dans cette zone.
-        </p>
-      </div>
+      {attribution && (
+        <div className="map-attribution">
+          <a href={attribution.url} target="_blank" rel="noreferrer">
+            {attribution.label}
+          </a>
+        </div>
+      )}
+
+      {loading && (
+        <div className="map-placeholder" role="status">
+          <p>
+            <strong>Chargement de la carte…</strong>
+          </p>
+        </div>
+      )}
+
+      {!loading && error && (
+        <div className="map-placeholder" role="alert">
+          <p>
+            <strong>Erreur de chargement</strong>
+          </p>
+          <p className="hint">{error}</p>
+        </div>
+      )}
+
+      {!loading && !error && !hasGeometry && (
+        <div className="map-placeholder" role="status">
+          <p>
+            <strong>Aucune géométrie cartographique à afficher</strong>
+          </p>
+          <p className="hint">
+            Vérifiez les dimensions de la carte dans l’onglet Configuration.
+          </p>
+        </div>
+      )}
 
       <Legend />
 
-      <div className="map-zoom" aria-label="Contrôles de zoom">
-        <button type="button" disabled aria-label="Dézoomer" title={zoomHint}>
+      <div className="map-zoom" aria-label="Contrôles de la carte">
+        <button
+          type="button"
+          onClick={handleResetView}
+          disabled={!hasGeometry}
+          aria-label="Recentrer la carte"
+          title="Recentrer et ajuster la carte"
+        >
+          Recentrer
+        </button>
+        <button
+          type="button"
+          onClick={handleZoomOut}
+          disabled={!hasGeometry || camera.zoom <= MIN_ZOOM}
+          aria-label="Dézoomer"
+          title="Dézoomer"
+        >
           −
         </button>
-        <button type="button" disabled aria-label="Zoomer" title={zoomHint}>
+        <button
+          type="button"
+          onClick={handleZoomIn}
+          disabled={!hasGeometry || camera.zoom >= MAX_ZOOM}
+          aria-label="Zoomer"
+          title="Zoomer"
+        >
           +
         </button>
       </div>

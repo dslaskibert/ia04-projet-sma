@@ -47,7 +47,7 @@ export function App({
           onChangeConfig={setConfig}
         />
       )}
-      {currentPage === 'simulation' && <SimulationPage />}
+      {currentPage === 'simulation' && <SimulationPage mapConfig={config.Map} />}
       {currentPage === 'results' && <ResultsPage />}
     </>
   );

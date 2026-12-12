@@ -18,7 +18,8 @@ describe('Structure visuelle, navigation et configuration', () => {
     expect(html).toContain('Simulation');
     expect(html).toContain('Résultats');
     expect(html).toContain('aria-current="page">Simulation<');
-    expect(html).toContain('Réseau routier');
+    expect(html).toContain('Grille régulière — 10×5');
+    expect(html).toContain('Mode démonstration · moteur non connecté');
     expect(html).toContain('État de la simulation');
     expect(html).toContain('Agent sélectionné');
 
@@ -35,6 +36,7 @@ describe('Structure visuelle, navigation et configuration', () => {
     expect(html).toContain('Tick suivant');
     expect(html).toContain('Réinitialiser');
     expect(html).toContain('Vitesse de lecture');
+    expect(html).toContain('aria-label="Recentrer la carte"');
     expect(html).toContain('aria-label="Dézoomer"');
     expect(html).toContain('aria-label="Zoomer"');
   });
