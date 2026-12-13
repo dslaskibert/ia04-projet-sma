@@ -7,12 +7,20 @@ type ResultatBackend struct {
 	Snapshot             api.SimulationSnapshot
 	Statistiques         Statistiques
 	StatistiquesCumulees StatistiquesCumulees
+	StatistiquesVoitures []StatistiquesVoiture
+	StatistiquesStations []StatistiquesStation
 }
 
 // ConsommerSnapshots transmet au frontend les snapshots et les statistiques.
 func ConsommerSnapshots(snapshots <-chan api.SimulationSnapshot, resultats chan<- ResultatBackend, historique *[]ResultatBackend) {
 	defer close(resultats)
 	debutsAttente := make(map[string]int)
+	sommesBatteries := make(map[string]float64)
+	nombresMesuresBatteries := make(map[string]int)
+	sommesOccupationStations := make(map[string]float64)
+	sommesFilesStations := make(map[string]int)
+	nombresMesuresStations := make(map[string]int)
+	saturationsPrecedentes := make(map[string]bool)
 
 	for snapshot := range snapshots {
 		circulation, vers_station, attente, charge, immobilisees, arrivees := NombreVoituresStatus(snapshot)
@@ -22,12 +30,22 @@ func ConsommerSnapshots(snapshots <-chan api.SimulationSnapshot, resultats chan<
 		tickRepete := len(*historique) > 0 && (*historique)[len(*historique)-1].Snapshot.Simulation.Tick == snapshot.Simulation.Tick
 
 		var statistiquesCumulees StatistiquesCumulees
+		var statistiquesVoitures []StatistiquesVoiture
+		var statistiquesStations []StatistiquesStation
 		if tickRepete {
-			statistiquesCumulees = (*historique)[len(*historique)-1].StatistiquesCumulees
+			precedent := (*historique)[len(*historique)-1]
+			statistiquesCumulees = precedent.StatistiquesCumulees
+			statistiquesVoitures = precedent.StatistiquesVoitures
+			statistiquesStations = precedent.StatistiquesStations
 		} else {
 			var precedentes StatistiquesCumulees
+			var voituresPrecedentes []StatistiquesVoiture
+			var stationsPrecedentes []StatistiquesStation
 			if len(*historique) > 0 {
-				precedentes = (*historique)[len(*historique)-1].StatistiquesCumulees
+				precedent := (*historique)[len(*historique)-1]
+				precedentes = precedent.StatistiquesCumulees
+				voituresPrecedentes = precedent.StatistiquesVoitures
+				stationsPrecedentes = precedent.StatistiquesStations
 			}
 
 			distanceTotale, distanceMoyenne := DistancesParcourues(snapshot)
@@ -51,11 +69,15 @@ func ConsommerSnapshots(snapshots <-chan api.SimulationSnapshot, resultats chan<
 			if tauxOccupation > statistiquesCumulees.TauxOccupationMaximal {
 				statistiquesCumulees.TauxOccupationMaximal = tauxOccupation
 			}
+			statistiquesVoitures = CalculerStatistiquesVoitures(snapshot, voituresPrecedentes, sommesBatteries, nombresMesuresBatteries)
+			statistiquesStations = CalculerStatistiquesStationsIndividuelles(snapshot, stationsPrecedentes, sommesOccupationStations, sommesFilesStations, nombresMesuresStations, saturationsPrecedentes)
 		}
 
 		resultat := ResultatBackend{
 			Snapshot:             snapshot,
 			StatistiquesCumulees: statistiquesCumulees,
+			StatistiquesVoitures: statistiquesVoitures,
+			StatistiquesStations: statistiquesStations,
 			Statistiques: Statistiques{
 				NombreVoitures:        NombreVoitures(snapshot),
 				NombreStations:        NombreStations(snapshot),

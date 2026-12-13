@@ -50,5 +50,27 @@ func ConsommerResultatsFrontend(resultats <-chan ResultatBackend) {
 			resultat.StatistiquesCumulees.DistanceTotaleParcourue,
 			resultat.StatistiquesCumulees.DistanceMoyenneParcourue,
 		)
+		AfficherStatistiquesVoitures(resultat.StatistiquesVoitures)
+		AfficherStatistiquesStations(resultat.StatistiquesStations)
+	}
+}
+
+func AfficherStatistiquesVoitures(statistiques []StatistiquesVoiture) {
+	for _, voiture := range statistiques {
+		fmt.Printf("[frontend] voiture=%s, distance=%.2f km, attente=%d min, charge=%d min, batterie=%.2f kWh, batterie_min=%.2f kWh, batterie_moyenne=%.2f kWh, pannes_batterie=%d\n",
+			voiture.ID, voiture.DistanceParcourue, voiture.TempsAttente, voiture.TempsCharge,
+			voiture.BatterieActuelle, voiture.BatterieMinimum,
+			voiture.BatterieMoyenne, voiture.NombrePannesBatterie)
+	}
+}
+
+func AfficherStatistiquesStations(statistiques []StatistiquesStation) {
+	for _, station := range statistiques {
+		fmt.Printf("[frontend] station=%s, bornes=%d, occupees=%d, disponibles=%d, occupation=%.2f%%, occupation_moyenne=%.2f%%, occupation_max=%.2f%%, file=%d, file_moyenne=%.2f, file_max=%d, voitures_servies=%d, attente_moyenne=%.2f min, saturation=%d min, episodes_saturation=%d, energie=%.2f kWh\n",
+			station.ID, station.NombreBornes, station.BornesOccupees, station.BornesDisponibles,
+			station.TauxOccupation*100, station.TauxOccupationMoyen*100, station.TauxOccupationMaximal*100,
+			station.TailleFile, station.TailleMoyenneFile, station.TailleMaximaleFile,
+			station.NombreVoituresServies, station.TempsMoyenAttente, station.TempsTotalSaturation,
+			station.NombreEpisodesSaturation, station.EnergieFournie)
 	}
 }

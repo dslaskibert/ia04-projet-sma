@@ -135,8 +135,15 @@ func TestBackendCalculeEtTransmetToutesLesStatistiques(t *testing.T) {
 		},
 	}
 
-	if !reflect.DeepEqual(resultatsRecus, resultatsAttendus) {
-		t.Fatalf("résultats reçus = %#v, attendus = %#v", resultatsRecus, resultatsAttendus)
+	if len(resultatsRecus) != len(resultatsAttendus) {
+		t.Fatalf("nombre de résultats reçus = %d, attendu %d", len(resultatsRecus), len(resultatsAttendus))
+	}
+	for i := range resultatsAttendus {
+		if !reflect.DeepEqual(resultatsRecus[i].Snapshot, resultatsAttendus[i].Snapshot) ||
+			!reflect.DeepEqual(resultatsRecus[i].Statistiques, resultatsAttendus[i].Statistiques) ||
+			!reflect.DeepEqual(resultatsRecus[i].StatistiquesCumulees, resultatsAttendus[i].StatistiquesCumulees) {
+			t.Fatalf("résultat %d reçu = %#v, attendu = %#v", i, resultatsRecus[i], resultatsAttendus[i])
+		}
 	}
 	if len(historique) != 2 {
 		t.Fatalf("nombre de résultats historiques = %d, attendu 2", len(historique))
@@ -146,6 +153,149 @@ func TestBackendCalculeEtTransmetToutesLesStatistiques(t *testing.T) {
 	case <-backendTermine:
 	case <-time.After(time.Second):
 		t.Fatal("le backend ne s'est pas terminé")
+	}
+}
+
+func trouverStatistiqueVoiture(t *testing.T, statistiques []backend.StatistiquesVoiture, id string) backend.StatistiquesVoiture {
+	t.Helper()
+	for _, statistique := range statistiques {
+		if statistique.ID == id {
+			return statistique
+		}
+	}
+	t.Fatalf("statistiques de la voiture %s introuvables", id)
+	return backend.StatistiquesVoiture{}
+}
+
+func trouverStatistiqueStation(t *testing.T, statistiques []backend.StatistiquesStation, id string) backend.StatistiquesStation {
+	t.Helper()
+	for _, statistique := range statistiques {
+		if statistique.ID == id {
+			return statistique
+		}
+	}
+	t.Fatalf("statistiques de la station %s introuvables", id)
+	return backend.StatistiquesStation{}
+}
+
+func TestBackendCalculeLesStatistiquesIndividuellesParID(t *testing.T) {
+	snapshots := make(chan api.SimulationSnapshot, 5)
+	resultats := make(chan backend.ResultatBackend)
+	historique := make([]backend.ResultatBackend, 0)
+
+	snapshots <- api.SimulationSnapshot{
+		Simulation: api.SimulationState{Tick: 0, Status: api.StatusRunning},
+		Cars:       []api.CarState{{ID: "car-a", Status: api.CarMoving, BatteryKWh: 50}},
+		Stations: []api.StationState{{
+			ID: "station-1", Status: "operational",
+			Pumps: []api.PumpState{{Status: "available"}, {Status: "broken"}},
+		}},
+	}
+	snapshots <- api.SimulationSnapshot{
+		Simulation: api.SimulationState{Tick: 1, Status: api.StatusRunning},
+		Cars: []api.CarState{
+			{ID: "car-b", Status: api.CarToStation, BatteryKWh: 40, TravelTimeMin: 1, DistanceKm: 1},
+			{ID: "car-a", Status: api.CarMoving, BatteryKWh: 40, TravelTimeMin: 1, DistanceKm: 2},
+		},
+		Stations: []api.StationState{
+			{ID: "station-2", Status: "out_of_service", Pumps: []api.PumpState{{Status: "broken"}}},
+			{ID: "station-1", Status: "operational", QueueCarIDs: []string{"car-b"}, EnergySoldKWh: 1,
+				Pumps: []api.PumpState{{Status: "occupied"}, {Status: "broken"}}},
+		},
+	}
+	snapshots <- api.SimulationSnapshot{
+		Simulation: api.SimulationState{Tick: 2, Status: api.StatusRunning},
+		Cars: []api.CarState{
+			{ID: "car-a", Status: api.CarQueued, CurrentStationID: "station-1", BatteryKWh: 35, TravelTimeMin: 1, WaitingTimeMin: 1, DistanceKm: 2},
+			{ID: "car-b", Status: api.CarCharging, CurrentStationID: "station-1", BatteryKWh: 45, TravelTimeMin: 2, ChargingTimeMin: 1, DistanceKm: 2},
+		},
+		Stations: []api.StationState{
+			{ID: "station-1", Status: "operational", QueueCarIDs: []string{"car-a"}, ServedCars: 1, EnergySoldKWh: 3, TotalWaitingMin: 2, CompletedWaits: 1,
+				Pumps: []api.PumpState{{Status: "occupied"}, {Status: "available"}}},
+			{ID: "station-2", Status: "out_of_service", Pumps: []api.PumpState{{Status: "broken"}}},
+		},
+	}
+	dernier := api.SimulationSnapshot{
+		Simulation: api.SimulationState{Tick: 3, Status: api.StatusRunning},
+		Cars: []api.CarState{
+			{ID: "car-b", Status: api.CarMoving, BatteryKWh: 50, TravelTimeMin: 2, ChargingTimeMin: 2, DistanceKm: 3},
+			{ID: "car-a", Status: api.CarStranded, BatteryKWh: 0, TravelTimeMin: 1, WaitingTimeMin: 2, DistanceKm: 2},
+		},
+		Stations: []api.StationState{
+			{ID: "station-2", Status: "out_of_service", Pumps: []api.PumpState{{Status: "broken"}}},
+			{ID: "station-1", Status: "operational", QueueCarIDs: []string{"car-x", "car-y"}, ServedCars: 2, EnergySoldKWh: 5, TotalWaitingMin: 2, CompletedWaits: 1,
+				Pumps: []api.PumpState{{Status: "occupied"}, {Status: "broken"}}},
+		},
+	}
+	snapshots <- dernier
+	dernier.Simulation.Status = api.StatusCompleted
+	snapshots <- dernier
+	close(snapshots)
+
+	go backend.ConsommerSnapshots(snapshots, resultats, &historique)
+	var recus []backend.ResultatBackend
+	for resultat := range resultats {
+		recus = append(recus, resultat)
+	}
+
+	if len(historique) != 4 {
+		t.Fatalf("taille de l'historique = %d, attendue 4", len(historique))
+	}
+	voitureA := trouverStatistiqueVoiture(t, historique[3].StatistiquesVoitures, "car-a")
+	if voitureA.DistanceParcourue != 2 || voitureA.TempsAttente != 2 ||
+		voitureA.BatterieMinimum != 0 || voitureA.BatterieMoyenne != 31.25 || voitureA.NombrePannesBatterie != 1 {
+		t.Fatalf("statistiques finales de car-a incorrectes : %+v", voitureA)
+	}
+	voitureB := trouverStatistiqueVoiture(t, historique[3].StatistiquesVoitures, "car-b")
+	if voitureB.BatterieMinimum != 40 || voitureB.BatterieMoyenne != 45 || voitureB.TempsCharge != 2 {
+		t.Fatalf("statistiques finales de car-b incorrectes : %+v", voitureB)
+	}
+	station := trouverStatistiqueStation(t, historique[3].StatistiquesStations, "station-1")
+	if station.NombreBornes != 2 || station.BornesOccupees != 1 || station.BornesDisponibles != 0 ||
+		station.TauxOccupationMoyen != 5.0/6.0 || station.TauxOccupationMaximal != 1 ||
+		station.TailleMoyenneFile != 4.0/3.0 || station.TailleMaximaleFile != 2 ||
+		station.NombreVoituresServies != 2 || station.TempsMoyenAttente != 2 ||
+		station.TempsTotalSaturation != 2 || station.NombreEpisodesSaturation != 2 || station.EnergieFournie != 5 {
+		t.Fatalf("statistiques finales de station-1 incorrectes : %+v", station)
+	}
+	stationHorsService := trouverStatistiqueStation(t, historique[3].StatistiquesStations, "station-2")
+	if stationHorsService.BornesDisponibles != 0 || stationHorsService.TauxOccupation != 0 ||
+		stationHorsService.TempsTotalSaturation != 0 || stationHorsService.NombreEpisodesSaturation != 0 {
+		t.Fatalf("station hors service incorrecte : %+v", stationHorsService)
+	}
+	ancienneVoitureA := trouverStatistiqueVoiture(t, historique[1].StatistiquesVoitures, "car-a")
+	if ancienneVoitureA.BatterieMoyenne != 45 || ancienneVoitureA.BatterieMinimum != 40 {
+		t.Fatalf("historique de car-a modifié : %+v", ancienneVoitureA)
+	}
+	if !reflect.DeepEqual(recus[3].StatistiquesVoitures, recus[4].StatistiquesVoitures) ||
+		!reflect.DeepEqual(recus[3].StatistiquesStations, recus[4].StatistiquesStations) {
+		t.Fatal("le tick final répété a modifié les statistiques individuelles")
+	}
+}
+
+func TestStatistiquesStationsConserveUnEpisodePendantLaSaturation(t *testing.T) {
+	sommesOccupation := make(map[string]float64)
+	sommesFiles := make(map[string]int)
+	nombresMesures := make(map[string]int)
+	saturations := make(map[string]bool)
+	var precedentes []backend.StatistiquesStation
+
+	for tick := int64(1); tick <= 2; tick++ {
+		precedentes = backend.CalculerStatistiquesStationsIndividuelles(api.SimulationSnapshot{
+			Simulation: api.SimulationState{Tick: tick},
+			Stations: []api.StationState{{
+				ID: "station-1", Status: "operational",
+				Pumps: []api.PumpState{{Status: "occupied"}},
+			}},
+		}, precedentes, sommesOccupation, sommesFiles, nombresMesures, saturations)
+	}
+
+	if precedentes[0].TempsTotalSaturation != 2 || precedentes[0].NombreEpisodesSaturation != 1 {
+		t.Fatalf("saturation prolongée incorrecte : %+v", precedentes[0])
+	}
+	vides := backend.CalculerStatistiquesVoitures(api.SimulationSnapshot{}, nil, map[string]float64{}, map[string]int{})
+	if len(vides) != 0 {
+		t.Fatalf("statistiques voitures sans voiture = %+v, attendues vides", vides)
 	}
 }
 
@@ -220,6 +370,10 @@ func TestFrontendRecoitEtAfficheLesStatistiques(t *testing.T) {
 		"voitures_immobilisees_total=0",
 		"distance_totale=0.00 km",
 		"distance_moyenne=0.00 km",
+		"voiture=car-min",
+		"batterie_min=20.00 kWh",
+		"station=station-1",
+		"occupation_moyenne=50.00%",
 	}
 	for _, attendu := range attendus {
 		if !strings.Contains(texte, attendu) {
