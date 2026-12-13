@@ -230,8 +230,9 @@ func main() {
 
 	// Le backend est l'unique consommateur du channel de snapshots.
 	resultatsBackend := make(chan backend.ResultatBackend)
+	historique := make([]backend.ResultatBackend, 0)
 	fini := make(chan struct{})
-	go backend.ConsommerSnapshots(simu.Snapshots(), resultatsBackend)
+	go backend.ConsommerSnapshots(simu.Snapshots(), resultatsBackend, &historique)
 
 	// Consommateur représentant le futur frontend.
 	go func() {
