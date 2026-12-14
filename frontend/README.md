@@ -2,7 +2,7 @@
 
 Interface web React + TypeScript pour le projet multi-agents **IA04** (UTC), destinée à visualiser et piloter la simulation Go d'un réseau urbain de bornes de recharge.
 
-> État actuel (**étape 05 — visualisation des agents**) : rendu Canvas 2D des véhicules (vus de dessus, colorés par état, orientés) et des stations de recharge (bornes individuelles, files d'attente, statut opérationnel / hors service) à partir de séquences réelles de snapshots exportées depuis le moteur Go, avec lecture locale (Lire, Pause, Tick suivant, Réinitialiser, vitesse). Aucune inspection détaillée, calcul statistique backend, serveur HTTP ni client SSE n'est implémenté.
+> État actuel (**étape 06 — inspection individuelle des agents**) : rendu Canvas 2D interactif des véhicules et stations (survol, curseur, surbrillance, sélection au clic ou au toucher, distinction clic/glisser), panneaux d'inspection détaillés des véhicules et stations synchronisés en continu lors de la lecture locale, et contrats TypeScript préparés pour les 51 indicateurs du backend (`Statistiques`, `StatistiquesCumulees`, `StatistiquesVoiture`, `StatistiquesStation`). Aucune communication HTTP/SSE ni recalcul des statistiques backend n'est implémenté.
 
 ## Technologies utilisées
 
@@ -74,24 +74,28 @@ frontend/
     │   └── fonts/gitlab-sans/    # Police GitLab Sans (WOFF2 + licence OFL-1.1)
     ├── components/
     │   ├── config/               # Sections du formulaire de configuration (général, carte, véhicules, stations, réseau, tableau d'info)
+    │   ├── CarInspector.tsx      # Panneau d'inspection individuelle d'un véhicule
     │   ├── Header.tsx            # En-tête et identification du projet
+    │   ├── InspectorPanel.tsx    # Orchestration de l'inspection (véhicule, station, état absent)
+    │   ├── Legend.tsx            # Légende des 6 états des véhicules
+    │   ├── MapCanvas.tsx         # Composant Canvas 2D réutilisable (zoom, pan, survol, sélection)
+    │   ├── MapPanel.tsx          # Panneau carte, contrôles cartographiques et légende
     │   ├── Navigation.tsx        # Navigation entre les trois pages principales
     │   ├── navigationItems.ts    # Définition des pages et entrées de navigation
     │   ├── SimulationToolbar.tsx # Barre de contrôles et informations d'exécution
-    │   ├── MapCanvas.tsx         # Composant Canvas 2D réutilisable (zoom molette, déplacement, DPR)
-    │   ├── MapPanel.tsx          # Panneau carte, contrôles cartographiques et légende
-    │   ├── Legend.tsx            # Légende des 6 états des véhicules
+    │   ├── StationInspector.tsx  # Panneau d'inspection individuelle d'une station
     │   ├── StatsPanel.tsx        # Panneau latéral des statistiques (contrat Statistiques)
-    │   ├── InspectorPanel.tsx    # Zone réservée à l'inspection d'un agent
     │   └── carStatusMeta.ts      # Libellés et couleurs des statuts de véhicules
     ├── pages/
     │   ├── SimulationPage.tsx    # Page Simulation
     │   ├── ConfigurationPage.tsx # Page Configuration (formulaire complet et validation locale)
     │   └── ResultsPage.tsx       # Page Résultats (structure réservée étape 09)
     ├── utils/
+    │   ├── agentInspection.ts    # Sélection, résolution dans les snapshots et formatage d'inspection
     │   ├── agentLayout.ts        # Positionnement visuel, associations bornes/files, orientation et hit targets
-    │   ├── agentRenderer.ts      # Rendu Canvas 2D des véhicules et stations de recharge
+    │   ├── agentRenderer.ts      # Rendu Canvas 2D des véhicules et stations (avec survol et sélection)
     │   ├── agents.test.ts        # Tests des agents, associations, lecture et compatibilité
+    │   ├── inspection.test.tsx   # Tests de détection, clic/glisser, inspection et statistiques backend
     │   ├── configPresets.ts      # Scénarios prédéfinis dérivés de configs/*.yaml
     │   ├── configConversions.ts  # Conversions pourcentages <-> fractions sans bornage silencieux
     │   ├── validateConfig.ts     # Validation locale alignée sur config/config.go
@@ -115,7 +119,7 @@ frontend/
     ├── types/
     │   ├── snapshot.ts           # Contrats issus de api/types.go (SimulationSnapshot, agents, métriques)
     │   ├── map.ts                # Contrats de carte (MapDefinition, MapNode, MapEdge), indépendants des snapshots
-    │   ├── backend.ts            # Contrats issus de backend/ (ResultatBackend, Statistiques, BatterieExtreme)
+    │   ├── backend.ts            # Contrats issus de backend/ (ResultatBackend, Statistiques, StatistiquesCumulees, StatistiquesVoiture, StatistiquesStation)
     │   ├── config.ts             # Contrats issus de config/config.go (Config et sous-structures)
     │   ├── index.ts              # Point d'entrée unique des types
     │   └── contracts.test.ts     # Tests de cohérence des contrats et fixtures

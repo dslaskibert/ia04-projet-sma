@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import type { MapDefinition, SimulationSnapshot } from '../types';
+import type { AgentSelection } from '../utils/agentInspection';
 import {
   clampZoom,
   createFittedCamera,
@@ -16,6 +17,8 @@ interface MapPanelProps {
   map: MapDefinition | null;
   snapshot?: SimulationSnapshot | null;
   previousSnapshot?: SimulationSnapshot | null;
+  selectedAgent?: AgentSelection | null;
+  onSelectAgent?: (selection: AgentSelection | null) => void;
   title?: string;
   subtitle?: string;
   attribution?: MapAttribution;
@@ -29,6 +32,8 @@ export function MapPanel({
   map,
   snapshot = null,
   previousSnapshot = null,
+  selectedAgent = null,
+  onSelectAgent,
   title = 'Réseau routier',
   subtitle = 'Mode démonstration · moteur non connecté',
   attribution,
@@ -94,6 +99,8 @@ export function MapPanel({
         onCameraChange={setCamera}
         snapshot={snapshot}
         previousSnapshot={previousSnapshot}
+        selectedAgent={selectedAgent}
+        onSelectAgent={onSelectAgent}
         ariaLabel={`Carte du réseau routier — ${title}`}
       />
 

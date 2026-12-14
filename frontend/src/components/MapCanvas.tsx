@@ -1,7 +1,14 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { SimulationSnapshot } from '../types';
-import { computeAgentScene } from '../utils/agentLayout';
-import type { AgentHitTarget } from '../utils/agentLayout';
+import {
+  areAgentSelectionsEqual,
+  isClickGesture,
+} from '../utils/agentInspection';
+import type { AgentSelection } from '../utils/agentInspection';
+import {
+  computeAgentScene,
+  findAgentHitAtPoint,
+} from '../utils/agentLayout';
 import { renderAgentsCanvas } from '../utils/agentRenderer';
 import {
   computeBaseScale,
@@ -19,7 +26,15 @@ interface MapCanvasProps {
   onViewportChange?: (viewport: ViewportSize) => void;
   snapshot?: SimulationSnapshot | null;
   previousSnapshot?: SimulationSnapshot | null;
+  selectedAgent?: AgentSelection | null;
+  onSelectAgent?: (selection: AgentSelection | null) => void;
   ariaLabel?: string;
+}
+
+interface HoverTooltipState {
+  agent: AgentSelection;
+  x: number;
+  y: number;
 }
 
 const WHEEL_ZOOM_FACTOR = 1.15;
@@ -31,12 +46,36 @@ export function MapCanvas({
   onViewportChange,
   snapshot = null,
   previousSnapshot = null,
+  selectedAgent = null,
+  onSelectAgent,
   ariaLabel = 'Carte du réseau routier',
 }: MapCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const hitTargetsRef = useRef<AgentHitTarget[]>([]);
   const [viewport, setViewport] = useState<ViewportSize>({ width: 0, height: 0 });
   const [isDragging, setIsDragging] = useState(false);
+  const [hoveredAgent, setHoveredAgent] = useState<AgentSelection | null>(null);
+  const [tooltip, setTooltip] = useState<HoverTooltipState | null>(null);
+
+  const agentScene = useMemo(() => {
+    if (
+      !indexedMap ||
+      !snapshot ||
+      viewport.width <= 0 ||
+      viewport.height <= 0 ||
+      !validateSnapshotMapCompatibility(snapshot, indexedMap).compatible
+    ) {
+      return null;
+    }
+    return computeAgentScene(
+      snapshot,
+      previousSnapshot,
+      indexedMap,
+      camera,
+      viewport,
+    );
+  }, [indexedMap, snapshot, previousSnapshot, camera, viewport]);
+
+  const hitTargets = agentScene?.hitTargets ?? [];
 
   // Refs pour éviter de réattacher l'écouteur wheel à chaque changement de caméra
   const cameraRef = useRef(camera);
@@ -51,10 +90,13 @@ export function MapCanvas({
     onCameraChangeRef.current = onCameraChange;
   }, [camera, indexedMap, viewport, onCameraChange]);
 
-  const dragRef = useRef<{
+  const pointerRef = useRef<{
     pointerId: number;
+    startX: number;
+    startY: number;
     lastX: number;
     lastY: number;
+    hasDragged: boolean;
   } | null>(null);
 
   // Observation réactive de la taille du conteneur
@@ -136,7 +178,7 @@ export function MapCanvas({
 
   // Rendu à la demande via requestAnimationFrame :
   // 1) géométrie statique (Path2D mis en cache)
-  // 2) couche dynamique des agents (stations puis véhicules)
+  // 2) couche dynamique des agents (stations puis véhicules) avec survol/sélection
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || viewport.width <= 0 || viewport.height <= 0) {
@@ -161,90 +203,185 @@ export function MapCanvas({
       if (indexedMap) {
         renderMapCanvas(ctx, indexedMap, camera, viewport, dpr);
 
-        if (
-          snapshot &&
-          validateSnapshotMapCompatibility(snapshot, indexedMap).compatible
-        ) {
-          const scene = computeAgentScene(
-            snapshot,
-            previousSnapshot,
-            indexedMap,
-            camera,
-            viewport,
-          );
-          renderAgentsCanvas(ctx, scene, dpr);
-          hitTargetsRef.current = scene.hitTargets;
-        } else {
-          hitTargetsRef.current = [];
+        if (agentScene) {
+          renderAgentsCanvas(ctx, agentScene, dpr, {
+            hovered: hoveredAgent,
+            selected: selectedAgent,
+          });
         }
       } else {
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         ctx.fillStyle = '#e1e7d8';
         ctx.fillRect(0, 0, viewport.width, viewport.height);
-        hitTargetsRef.current = [];
       }
     });
 
     return () => window.cancelAnimationFrame(frameId);
-  }, [indexedMap, camera, viewport, snapshot, previousSnapshot]);
+  }, [
+    indexedMap,
+    camera,
+    viewport,
+    agentScene,
+    hoveredAgent,
+    selectedAgent,
+  ]);
+
+  const getLocalPoint = (event: React.PointerEvent<HTMLCanvasElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    return {
+      x: event.clientX - rect.left,
+      y: event.clientY - rect.top,
+      width: rect.width,
+      height: rect.height,
+    };
+  };
 
   const handlePointerDown = (event: React.PointerEvent<HTMLCanvasElement>) => {
-    if (event.button !== 0 || !indexedMap?.bounds) {
+    if (
+      (event.pointerType === 'mouse' && event.button !== 0) ||
+      !indexedMap?.bounds
+    ) {
       return;
     }
-    dragRef.current = {
+    pointerRef.current = {
       pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
       lastX: event.clientX,
       lastY: event.clientY,
+      hasDragged: false,
     };
+    setTooltip(null);
     event.currentTarget.setPointerCapture?.(event.pointerId);
-    setIsDragging(true);
   };
 
   const handlePointerMove = (event: React.PointerEvent<HTMLCanvasElement>) => {
-    const drag = dragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId || !indexedMap?.bounds) {
+    const pointer = pointerRef.current;
+
+    if (pointer && pointer.pointerId === event.pointerId && indexedMap?.bounds) {
+      if (
+        !pointer.hasDragged &&
+        !isClickGesture(
+          pointer.startX,
+          pointer.startY,
+          event.clientX,
+          event.clientY,
+        )
+      ) {
+        pointer.hasDragged = true;
+        setIsDragging(true);
+        setTooltip(null);
+      }
+
+      if (pointer.hasDragged) {
+        const deltaX = event.clientX - pointer.lastX;
+        const deltaY = event.clientY - pointer.lastY;
+        pointer.lastX = event.clientX;
+        pointer.lastY = event.clientY;
+
+        if (deltaX !== 0 || deltaY !== 0) {
+          const baseScale = computeBaseScale(indexedMap.bounds, viewport);
+          onCameraChange(
+            panCameraByScreenDelta(camera, deltaX, deltaY, baseScale),
+          );
+        }
+        return;
+      }
       return;
     }
 
-    const deltaX = event.clientX - drag.lastX;
-    const deltaY = event.clientY - drag.lastY;
-    drag.lastX = event.clientX;
-    drag.lastY = event.clientY;
-
-    if (deltaX === 0 && deltaY === 0) {
+    // Survol à la souris uniquement (les appareils tactiles n'ont pas de survol persistant)
+    if (event.pointerType !== 'mouse' || !snapshot) {
       return;
     }
 
-    const baseScale = computeBaseScale(indexedMap.bounds, viewport);
-    onCameraChange(
-      panCameraByScreenDelta(camera, deltaX, deltaY, baseScale),
+    const local = getLocalPoint(event);
+    const hit = findAgentHitAtPoint(hitTargets, local);
+    const nextHover: AgentSelection | null = hit
+      ? { kind: hit.kind, id: hit.id }
+      : null;
+
+    setHoveredAgent((prev) =>
+      areAgentSelectionsEqual(prev, nextHover) ? prev : nextHover,
     );
+
+    if (nextHover && !areAgentSelectionsEqual(nextHover, selectedAgent)) {
+      const clampedX = Math.max(8, Math.min(local.x + 14, local.width - 210));
+      const clampedY = Math.max(8, local.y - 34);
+      setTooltip({ agent: nextHover, x: clampedX, y: clampedY });
+    } else {
+      setTooltip(null);
+    }
   };
 
-  const endDrag = (event: React.PointerEvent<HTMLCanvasElement>) => {
-    const drag = dragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) {
+  const handlePointerUp = (event: React.PointerEvent<HTMLCanvasElement>) => {
+    const pointer = pointerRef.current;
+    if (!pointer || pointer.pointerId !== event.pointerId) {
       return;
     }
-    dragRef.current = null;
+    const wasDrag = pointer.hasDragged;
+    pointerRef.current = null;
+    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    setIsDragging(false);
+
+    if (!wasDrag && onSelectAgent && snapshot) {
+      const local = getLocalPoint(event);
+      const hit = findAgentHitAtPoint(hitTargets, local);
+      if (hit) {
+        onSelectAgent({ kind: hit.kind, id: hit.id });
+      } else {
+        onSelectAgent(null);
+      }
+    }
+  };
+
+  const handlePointerCancel = (
+    event: React.PointerEvent<HTMLCanvasElement>,
+  ) => {
+    const pointer = pointerRef.current;
+    if (!pointer || pointer.pointerId !== event.pointerId) {
+      return;
+    }
+    pointerRef.current = null;
     if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
     setIsDragging(false);
   };
 
+  const handlePointerLeave = () => {
+    if (!pointerRef.current) {
+      setHoveredAgent(null);
+      setTooltip(null);
+    }
+  };
+
   const canInteract = Boolean(indexedMap?.bounds);
+  const showPointerCursor = Boolean(hoveredAgent) && !isDragging;
 
   return (
-    <canvas
-      ref={canvasRef}
-      className={`map-canvas${canInteract ? ' is-interactive' : ''}${isDragging ? ' is-dragging' : ''}`}
-      aria-label={ariaLabel}
-      onPointerDown={handlePointerDown}
-      onPointerMove={handlePointerMove}
-      onPointerUp={endDrag}
-      onPointerCancel={endDrag}
-    />
+    <>
+      <canvas
+        ref={canvasRef}
+        className={`map-canvas${canInteract ? ' is-interactive' : ''}${showPointerCursor ? ' is-hovering-agent' : ''}${isDragging ? ' is-dragging' : ''}`}
+        aria-label={ariaLabel}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerCancel}
+        onPointerLeave={handlePointerLeave}
+      />
+      {tooltip && !isDragging && (
+        <div
+          className="map-tooltip"
+          style={{ left: `${tooltip.x}px`, top: `${tooltip.y}px` }}
+          aria-hidden="true"
+        >
+          {tooltip.agent.id} · Cliquer pour inspecter
+        </div>
+      )}
+    </>
   );
 }

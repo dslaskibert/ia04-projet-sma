@@ -161,8 +161,24 @@ select {
   cursor: grab;
 }
 
+.map-canvas.is-hovering-agent {
+  cursor: pointer;
+}
+
 .map-canvas.is-dragging {
   cursor: grabbing;
+}
+
+.map-tooltip {
+  position: absolute;
+  pointer-events: none;
+  z-index: 5;
+  background-color: var(--color-header-bg);
+  color: var(--color-header-text);
+  padding: 6px 10px;
+  border-radius: 3px;
+  font-size: var(--font-size-small);
+  white-space: nowrap;
 }
 
 .map-label {
@@ -338,6 +354,166 @@ select {
   font-size: var(--font-size-footer);
   color: var(--color-text-footer);
   margin-top: 18px;
+}
+
+/* Panneau d'inspection individuelle d'un agent */
+.aside-inspector-slot {
+  margin-bottom: 20px;
+}
+
+.inspector-card {
+  background-color: var(--color-bg-surface);
+  border: 1px solid var(--color-border);
+  padding: 14px;
+}
+
+.inspector-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--color-border-section);
+}
+
+.inspector-title {
+  display: block;
+  font-size: 16px;
+  line-height: 1.25;
+}
+
+.inspector-badge {
+  display: inline-flex;
+  align-items: center;
+  margin-top: 4px;
+  font-size: var(--font-size-small);
+  color: var(--color-text-muted);
+}
+
+.inspector-badge-danger {
+  color: var(--color-error);
+}
+
+.inspector-group {
+  margin-top: 14px;
+}
+
+.inspector-group h4 {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--color-text-muted);
+  margin: 0 0 6px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--color-border-section);
+}
+
+.inspector-group .metric-row {
+  padding: 4px 0;
+  font-size: 13px;
+}
+
+.battery-gauge-header {
+  display: flex;
+  justify-content: space-between;
+  font-size: 13px;
+  margin-bottom: 5px;
+}
+
+.battery-gauge-track {
+  height: 8px;
+  background-color: var(--color-bg-bar-track);
+  border-radius: 2px;
+  overflow: hidden;
+  margin-bottom: 8px;
+}
+
+.battery-gauge-fill {
+  display: block;
+  height: 100%;
+}
+
+.metric-unavailable {
+  color: var(--color-text-hint);
+  font-weight: 400;
+}
+
+.inspector-note {
+  margin: 6px 0 0;
+}
+
+.inspector-link-btn {
+  padding: 1px 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-accent);
+  border-color: var(--color-border);
+  background-color: var(--color-bg-aside);
+}
+
+.pump-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pump-item {
+  border: 1px solid var(--color-border-section);
+  background-color: var(--color-bg-aside);
+  padding: 6px 8px;
+  font-size: 12px;
+}
+
+.pump-item-broken {
+  border-color: var(--color-error);
+  background-color: var(--color-error-bg);
+}
+
+.pump-item-main,
+.pump-item-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pump-item-meta {
+  margin-top: 4px;
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.pump-id {
+  display: inline-flex;
+  align-items: center;
+}
+
+.pump-status-pill {
+  font-weight: 600;
+}
+
+.pump-status-available {
+  color: var(--color-accent);
+}
+
+.pump-status-occupied {
+  color: var(--color-text);
+}
+
+.pump-status-broken {
+  color: var(--color-error);
+}
+
+.queue-list {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
 }
 
 /* Pages Configuration et Résultats */

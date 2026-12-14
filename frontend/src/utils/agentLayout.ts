@@ -345,8 +345,8 @@ export function computeAgentScene(
 }
 
 /**
- * Recherche l'agent le plus proche sous un point écran (en respectant le z-order),
- * prête pour la sélection par clic / survol à l'étape 06.
+ * Recherche l'agent sous un point écran en privilégiant la proximité,
+ * puis le z-order (élément dessiné au-dessus) lorsque deux agents se chevauchent.
  */
 export function findAgentHitAtPoint(
   hitTargets: readonly AgentHitTarget[],
@@ -361,7 +361,14 @@ export function findAgentHitAtPoint(
       target.screenX - point.x,
       target.screenY - point.y,
     );
-    if (dist <= target.radiusPx && dist < bestDist) {
+    if (dist > target.radiusPx) {
+      continue;
+    }
+    if (
+      best === null ||
+      dist < bestDist - 2 ||
+      (Math.abs(dist - bestDist) <= 2 && target.zIndex > best.zIndex)
+    ) {
       best = target;
       bestDist = dist;
     }

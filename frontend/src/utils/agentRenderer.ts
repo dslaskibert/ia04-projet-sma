@@ -1,9 +1,11 @@
 /**
  * Rendu Canvas 2D des agents (véhicules et stations de recharge) selon
- * la référence visuelle V4 et la palette du projet.
+ * la référence visuelle V4 et la palette du projet, avec mise en évidence
+ * discrète au survol et à la sélection.
  */
 
 import type { CarStatus, PumpStatus } from '../types';
+import type { AgentSelection } from './agentInspection';
 import type { AgentScene, ResolvedCar, ResolvedStation } from './agentLayout';
 
 export const CAR_STATUS_COLORS: Record<CarStatus, string> = {
@@ -20,6 +22,11 @@ export const PUMP_STATUS_COLORS: Record<PumpStatus, string> = {
   occupied: '#38845b',
   broken: '#b74b43',
 };
+
+export interface AgentRenderInteraction {
+  hovered?: AgentSelection | null;
+  selected?: AgentSelection | null;
+}
 
 const LABEL_FONT = '600 10px "GitLab Sans", Arial, sans-serif';
 const STATION_LABEL_FONT = '600 11px "GitLab Sans", Arial, sans-serif';
@@ -61,14 +68,28 @@ function drawLightningBolt(
 function drawStation(
   ctx: CanvasRenderingContext2D,
   item: ResolvedStation,
+  isHovered: boolean,
+  isSelected: boolean,
 ): void {
   const { screenPos, station, isOutOfService, queueLength } = item;
   const x = screenPos.x;
   const y = screenPos.y;
+  const isActive = isHovered || isSelected;
 
   ctx.save();
 
-  // Corps principal de la station (carré vert foncé ou rouge désaturé si hors service)
+  // Halo discret au survol ou à la sélection
+  if (isActive) {
+    ctx.beginPath();
+    ctx.arc(x, y, isSelected ? 21 : 19, 0, Math.PI * 2);
+    ctx.fillStyle = isSelected ? '#ffffffe6' : '#ffffffbf';
+    ctx.fill();
+    ctx.lineWidth = isSelected ? 2.2 : 1.5;
+    ctx.strokeStyle = isSelected ? '#263d34' : '#37674e';
+    ctx.stroke();
+  }
+
+  // Corps principal de la station
   const boxSize = 24;
   const half = boxSize / 2;
   drawRoundedRect(ctx, x - half, y - half, boxSize, boxSize, 4);
@@ -97,7 +118,7 @@ function drawStation(
     ctx.fillStyle = '#fffef7';
     ctx.fill();
     ctx.lineWidth = 1;
-    ctx.strokeStyle = '#aab5a6';
+    ctx.strokeStyle = isSelected ? '#263d34' : '#aab5a6';
     ctx.stroke();
 
     for (let i = 0; i < pumps.length; i++) {
@@ -125,20 +146,30 @@ function drawStation(
   const text = `${station.id}${statusSuffix}`;
   const labelW = ctx.measureText(text).width + 10;
   const labelH = 16;
-  const labelY = y - half - 13;
+  const labelY = y - half - (isSelected ? 15 : 13);
 
   drawRoundedRect(ctx, x - labelW / 2, labelY - labelH / 2, labelW, labelH, 3);
-  ctx.fillStyle = isOutOfService ? '#fdf4f3' : '#fffef7';
-  ctx.fill();
-  ctx.lineWidth = 1;
-  ctx.strokeStyle = isOutOfService
-    ? '#b74b43'
-    : queueLength > 0
-      ? '#d69b31'
-      : '#aab5a6';
-  ctx.stroke();
-
-  ctx.fillStyle = isOutOfService ? '#93362f' : '#26332e';
+  if (isSelected) {
+    ctx.fillStyle = '#263d34';
+    ctx.fill();
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = '#263d34';
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+  } else {
+    ctx.fillStyle = isOutOfService ? '#fdf4f3' : '#fffef7';
+    ctx.fill();
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = isHovered
+      ? '#37674e'
+      : isOutOfService
+        ? '#b74b43'
+        : queueLength > 0
+          ? '#d69b31'
+          : '#aab5a6';
+    ctx.stroke();
+    ctx.fillStyle = isOutOfService ? '#93362f' : '#26332e';
+  }
   ctx.fillText(text, x, labelY + 0.5);
 
   ctx.restore();
@@ -149,12 +180,27 @@ function drawCar(
   item: ResolvedCar,
   scale: number,
   showLabel: boolean,
+  isHovered: boolean,
+  isSelected: boolean,
 ): void {
   const { car, screenPos, angleRad } = item;
   const color = CAR_STATUS_COLORS[car.status] ?? CAR_STATUS_COLORS.moving;
+  const isActive = isHovered || isSelected;
 
   ctx.save();
   ctx.translate(screenPos.x, screenPos.y);
+
+  // Halo discret au survol ou à la sélection (fidèle au HTML V4)
+  if (isActive) {
+    const haloRadius = Math.max(15, Math.round(21 * scale));
+    ctx.beginPath();
+    ctx.arc(0, 0, haloRadius, 0, Math.PI * 2);
+    ctx.fillStyle = isSelected ? '#ffffffe6' : '#ffffffc4';
+    ctx.fill();
+    ctx.lineWidth = isSelected ? 2.2 : 1.5;
+    ctx.strokeStyle = isSelected ? '#263d34' : '#37674e';
+    ctx.stroke();
+  }
 
   // Corps orienté du véhicule vu de dessus (fidèle à la référence V4)
   ctx.save();
@@ -201,14 +247,14 @@ function drawCar(
 
   ctx.restore();
 
-  // Étiquette horizontale au-dessus du véhicule (lisible quelle que soit son orientation)
-  if (showLabel) {
+  // Étiquette horizontale (toujours affichée si survolé ou sélectionné)
+  if (showLabel || isActive) {
     ctx.font = LABEL_FONT;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     const labelW = ctx.measureText(car.id).width + 8;
-    const labelH = 13;
-    const labelY = -Math.round(24 * scale) - 4;
+    const labelH = 14;
+    const labelY = -Math.round(24 * scale) - (isActive ? 6 : 4);
 
     drawRoundedRect(
       ctx,
@@ -218,13 +264,17 @@ function drawCar(
       labelH,
       3,
     );
-    ctx.fillStyle = '#fffffff2';
+    ctx.fillStyle = isSelected ? '#263d34' : '#fffffff2';
     ctx.fill();
-    ctx.lineWidth = 0.8;
-    ctx.strokeStyle = '#aab5a6';
+    ctx.lineWidth = isActive ? 1 : 0.8;
+    ctx.strokeStyle = isSelected
+      ? '#263d34'
+      : isHovered
+        ? '#37674e'
+        : '#aab5a6';
     ctx.stroke();
 
-    ctx.fillStyle = '#26332e';
+    ctx.fillStyle = isSelected ? '#ffffff' : '#26332e';
     ctx.fillText(car.id, 0, labelY + 0.5);
   }
 
@@ -235,17 +285,68 @@ export function renderAgentsCanvas(
   ctx: CanvasRenderingContext2D,
   scene: AgentScene,
   dpr: number = 1,
+  interaction?: AgentRenderInteraction,
 ): void {
   const safeDpr = Number.isFinite(dpr) && dpr > 0 ? dpr : 1;
   ctx.setTransform(safeDpr, 0, 0, safeDpr, 0, 0);
 
-  // 1. Stations en premier (base fixe)
+  const hovered = interaction?.hovered ?? null;
+  const selected = interaction?.selected ?? null;
+
+  // 1. Stations (la station sélectionnée est dessinée en dernier pour rester lisible)
+  let selectedStation: ResolvedStation | null = null;
   for (const station of scene.stations) {
-    drawStation(ctx, station);
+    const isSel =
+      selected?.kind === 'station' && selected.id === station.station.id;
+    if (isSel) {
+      selectedStation = station;
+      continue;
+    }
+    const isHov =
+      hovered?.kind === 'station' && hovered.id === station.station.id;
+    drawStation(ctx, station, isHov, false);
+  }
+  if (selectedStation) {
+    const isHov =
+      hovered?.kind === 'station' && hovered.id === selectedStation.station.id;
+    drawStation(ctx, selectedStation, isHov, true);
   }
 
-  // 2. Véhicules par-dessus les voies et à côté des stations
+  // 2. Véhicules (le véhicule sélectionné ou survolé passe au-dessus des autres)
+  let highlightedCar: {
+    item: ResolvedCar;
+    isHovered: boolean;
+    isSelected: boolean;
+  } | null = null;
+
   for (const car of scene.cars) {
-    drawCar(ctx, car, scene.carScale, scene.showCarLabels);
+    const isSel = selected?.kind === 'car' && selected.id === car.car.id;
+    const isHov = hovered?.kind === 'car' && hovered.id === car.car.id;
+    if (isSel || (isHov && highlightedCar === null)) {
+      if (highlightedCar) {
+        drawCar(
+          ctx,
+          highlightedCar.item,
+          scene.carScale,
+          scene.showCarLabels,
+          highlightedCar.isHovered,
+          highlightedCar.isSelected,
+        );
+      }
+      highlightedCar = { item: car, isHovered: isHov, isSelected: isSel };
+      continue;
+    }
+    drawCar(ctx, car, scene.carScale, scene.showCarLabels, isHov, false);
+  }
+
+  if (highlightedCar) {
+    drawCar(
+      ctx,
+      highlightedCar.item,
+      scene.carScale,
+      scene.showCarLabels,
+      highlightedCar.isHovered,
+      highlightedCar.isSelected,
+    );
   }
 }

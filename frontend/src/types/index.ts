@@ -22,6 +22,9 @@ export type {
   BatterieExtreme,
   ResultatBackend,
   Statistiques,
+  StatistiquesCumulees,
+  StatistiquesStation,
+  StatistiquesVoiture,
 } from './backend';
 
 export type {
