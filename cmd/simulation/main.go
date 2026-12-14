@@ -94,14 +94,14 @@ func main() {
 
 	// Le backend est l'unique consommateur du channel de snapshots.
 	resultatsBackend := make(chan backend.ResultatBackend)
-	historique := make([]backend.ResultatBackend, 0)
 	fini := make(chan struct{})
-	go backend.ConsommerSnapshots(simu.Snapshots(), resultatsBackend, &historique)
+	go backend.ConsommerSnapshots(simu.Snapshots(), resultatsBackend)
 
-	// Consommateur représentant le futur frontend.
+	// Le mode CLI draine les résultats sans afficher chaque tick.
 	go func() {
 		defer close(fini)
-		backend.ConsommerResultatsFrontend(resultatsBackend)
+		for range resultatsBackend {
+		}
 	}()
 
 	// Lancement
