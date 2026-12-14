@@ -12,8 +12,10 @@ type ResultatBackend struct {
 }
 
 // ConsommerSnapshots transmet au frontend les snapshots et les statistiques.
-func ConsommerSnapshots(snapshots <-chan api.SimulationSnapshot, resultats chan<- ResultatBackend, historique *[]ResultatBackend) {
+func ConsommerSnapshots(snapshots <-chan api.SimulationSnapshot, resultats chan<- ResultatBackend) {
 	defer close(resultats)
+	var precedent ResultatBackend
+	resultatPrecedentExiste := false
 	debutsAttente := make(map[string]int)
 	sommesBatteries := make(map[string]float64)
 	nombresMesuresBatteries := make(map[string]int)
@@ -27,13 +29,12 @@ func ConsommerSnapshots(snapshots <-chan api.SimulationSnapshot, resultats chan<
 		moyenne, minimum, maximum := ValeursBatteries(snapshot)
 		stationsDisponibles, stationsSaturees, bornesOccupees, bornesDisponibles, tauxOccupation := StatistiquesStations(snapshot)
 		tailleTotaleFiles, tailleMoyenneFiles, tailleMaximaleFile := StatistiquesFiles(snapshot)
-		tickRepete := len(*historique) > 0 && (*historique)[len(*historique)-1].Snapshot.Simulation.Tick == snapshot.Simulation.Tick
+		tickRepete := resultatPrecedentExiste && precedent.Snapshot.Simulation.Tick == snapshot.Simulation.Tick
 
 		var statistiquesCumulees StatistiquesCumulees
 		var statistiquesVoitures []StatistiquesVoiture
 		var statistiquesStations []StatistiquesStation
 		if tickRepete {
-			precedent := (*historique)[len(*historique)-1]
 			statistiquesCumulees = precedent.StatistiquesCumulees
 			statistiquesVoitures = precedent.StatistiquesVoitures
 			statistiquesStations = precedent.StatistiquesStations
@@ -41,8 +42,7 @@ func ConsommerSnapshots(snapshots <-chan api.SimulationSnapshot, resultats chan<
 			var precedentes StatistiquesCumulees
 			var voituresPrecedentes []StatistiquesVoiture
 			var stationsPrecedentes []StatistiquesStation
-			if len(*historique) > 0 {
-				precedent := (*historique)[len(*historique)-1]
+			if resultatPrecedentExiste {
 				precedentes = precedent.StatistiquesCumulees
 				voituresPrecedentes = precedent.StatistiquesVoitures
 				stationsPrecedentes = precedent.StatistiquesStations
@@ -100,11 +100,8 @@ func ConsommerSnapshots(snapshots <-chan api.SimulationSnapshot, resultats chan<
 				TailleMaximaleFile:    tailleMaximaleFile,
 			},
 		}
-		if tickRepete {
-			(*historique)[len(*historique)-1] = resultat
-		} else {
-			*historique = append(*historique, resultat)
-		}
+		precedent = resultat
+		resultatPrecedentExiste = true
 		resultats <- resultat
 	}
 }
