@@ -5,7 +5,6 @@ import {
   parseNumberInput,
   percentToFraction,
 } from '../../utils/configConversions';
-import { hasErrorsWithPrefix } from '../../utils/validateConfig';
 import type { ConfigErrors } from '../../utils/validateConfig';
 
 interface CarsSectionProps {
@@ -15,12 +14,6 @@ interface CarsSectionProps {
 }
 
 export function CarsSection({ cars, errors, onChange }: CarsSectionProps) {
-  const hasAdvancedErrors = hasErrorsWithPrefix(errors, [
-    'Cars.InitialBatteryMax',
-    'Cars.ConsumptionKWhPerKm',
-    'Cars.SpeedKmH',
-  ]);
-
   const initialBatteryPct = fractionToPercent(cars.InitialBattery);
   const initialBatteryMaxPct = fractionToPercent(cars.InitialBatteryMax ?? 0);
   const thresholdPct = fractionToPercent(cars.BatteryThreshold);
@@ -179,97 +172,92 @@ export function CarsSection({ cars, errors, onChange }: CarsSectionProps) {
         </div>
       </div>
 
-      <details className="config-details" open={hasAdvancedErrors || undefined}>
-        <summary>
-          <span>Paramètres avancés des véhicules</span>
-          {hasAdvancedErrors && (
-            <span className="summary-error-badge">Erreurs à corriger</span>
-          )}
-        </summary>
+      <div className="config-subblock">
+        <h4 className="config-subblock-title">
+          Paramètres avancés des véhicules
+        </h4>
 
-        <div className="config-details-body">
-          <div className="config-grid">
-            <div className="config-field">
-              <label htmlFor="cfg-cars-init-battery-max">
-                Batterie initiale maximale (%)
-              </label>
-              <input
-                id="cfg-cars-init-battery-max"
-                type="number"
-                step="1"
-                value={formatNumberInput(initialBatteryMaxPct)}
-                aria-invalid={Boolean(errors['Cars.InitialBatteryMax'])}
-                onChange={(e) =>
-                  onChange({
-                    ...cars,
-                    InitialBatteryMax: percentToFraction(
-                      parseNumberInput(e.target.value),
-                    ),
-                  })
-                }
-              />
-              <span className="field-hint">
-                0 % = batterie initiale fixe ; sinon tirage aléatoire entre la
-                batterie initiale et cette valeur.
+        <div className="config-grid">
+          <div className="config-field">
+            <label htmlFor="cfg-cars-init-battery-max">
+              Batterie initiale maximale (%)
+            </label>
+            <input
+              id="cfg-cars-init-battery-max"
+              type="number"
+              step="1"
+              value={formatNumberInput(initialBatteryMaxPct)}
+              aria-invalid={Boolean(errors['Cars.InitialBatteryMax'])}
+              onChange={(e) =>
+                onChange({
+                  ...cars,
+                  InitialBatteryMax: percentToFraction(
+                    parseNumberInput(e.target.value),
+                  ),
+                })
+              }
+            />
+            <span className="field-hint">
+              0 % = batterie initiale fixe ; sinon tirage aléatoire entre la
+              batterie initiale et cette valeur.
+            </span>
+            {errors['Cars.InitialBatteryMax'] && (
+              <span className="field-error" role="alert">
+                {errors['Cars.InitialBatteryMax']}
               </span>
-              {errors['Cars.InitialBatteryMax'] && (
-                <span className="field-error" role="alert">
-                  {errors['Cars.InitialBatteryMax']}
-                </span>
-              )}
-            </div>
+            )}
+          </div>
 
-            <div className="config-field">
-              <label htmlFor="cfg-cars-consumption">
-                Consommation énergétique (kWh/km)
-              </label>
-              <input
-                id="cfg-cars-consumption"
-                type="number"
-                step="any"
-                value={formatNumberInput(cars.ConsumptionKWhPerKm)}
-                aria-invalid={Boolean(errors['Cars.ConsumptionKWhPerKm'])}
-                onChange={(e) =>
-                  onChange({
-                    ...cars,
-                    ConsumptionKWhPerKm: parseNumberInput(e.target.value),
-                  })
-                }
-              />
-              {errors['Cars.ConsumptionKWhPerKm'] && (
-                <span className="field-error" role="alert">
-                  {errors['Cars.ConsumptionKWhPerKm']}
-                </span>
-              )}
-            </div>
-
-            <div className="config-field">
-              <label htmlFor="cfg-cars-speed">Vitesse (km/h)</label>
-              <input
-                id="cfg-cars-speed"
-                type="number"
-                step="any"
-                value={formatNumberInput(cars.SpeedKmH ?? 0)}
-                aria-invalid={Boolean(errors['Cars.SpeedKmH'])}
-                onChange={(e) =>
-                  onChange({
-                    ...cars,
-                    SpeedKmH: parseNumberInput(e.target.value),
-                  })
-                }
-              />
-              <span className="field-hint">
-                0 km/h = déplacement de 1 nœud par tick.
+          <div className="config-field">
+            <label htmlFor="cfg-cars-consumption">
+              Consommation énergétique (kWh/km)
+            </label>
+            <input
+              id="cfg-cars-consumption"
+              type="number"
+              step="any"
+              value={formatNumberInput(cars.ConsumptionKWhPerKm)}
+              aria-invalid={Boolean(errors['Cars.ConsumptionKWhPerKm'])}
+              onChange={(e) =>
+                onChange({
+                  ...cars,
+                  ConsumptionKWhPerKm: parseNumberInput(e.target.value),
+                })
+              }
+            />
+            {errors['Cars.ConsumptionKWhPerKm'] && (
+              <span className="field-error" role="alert">
+                {errors['Cars.ConsumptionKWhPerKm']}
               </span>
-              {errors['Cars.SpeedKmH'] && (
-                <span className="field-error" role="alert">
-                  {errors['Cars.SpeedKmH']}
-                </span>
-              )}
-            </div>
+            )}
+          </div>
+
+          <div className="config-field">
+            <label htmlFor="cfg-cars-speed">Vitesse (km/h)</label>
+            <input
+              id="cfg-cars-speed"
+              type="number"
+              step="any"
+              value={formatNumberInput(cars.SpeedKmH ?? 0)}
+              aria-invalid={Boolean(errors['Cars.SpeedKmH'])}
+              onChange={(e) =>
+                onChange({
+                  ...cars,
+                  SpeedKmH: parseNumberInput(e.target.value),
+                })
+              }
+            />
+            <span className="field-hint">
+              0 km/h = déplacement de 1 nœud par tick.
+            </span>
+            {errors['Cars.SpeedKmH'] && (
+              <span className="field-error" role="alert">
+                {errors['Cars.SpeedKmH']}
+              </span>
+            )}
           </div>
         </div>
-      </details>
+      </div>
     </section>
   );
 }

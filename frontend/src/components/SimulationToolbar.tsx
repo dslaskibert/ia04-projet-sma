@@ -1,4 +1,3 @@
-import type { SimulationDataSource } from '../types';
 import { PLAYBACK_SPEEDS } from '../utils/snapshotPlayback';
 import type {
   PlaybackSpeedMs,
@@ -6,11 +5,10 @@ import type {
 } from '../utils/snapshotPlayback';
 
 interface SimulationToolbarProps {
-  source?: SimulationDataSource;
   available?: boolean;
   playbackStatus?: PlaybackStatus;
-  currentIndex?: number;
-  totalSnapshots?: number;
+  viewedIndex?: number;
+  uniqueTicksCount?: number;
   speedMs?: PlaybackSpeedMs;
   onPlay?: () => void;
   onPause?: () => void;
@@ -19,12 +17,15 @@ interface SimulationToolbarProps {
   onSpeedChange?: (speedMs: PlaybackSpeedMs) => void;
 }
 
+/**
+ * Contrôles de visualisation locale sur l'historique reçu.
+ * Ne pilote jamais le moteur Go ni l'interruption de la réception SSE.
+ */
 export function SimulationToolbar({
-  source = 'demo',
   available = false,
   playbackStatus = 'ready',
-  currentIndex = 0,
-  totalSnapshots = 0,
+  viewedIndex = 0,
+  uniqueTicksCount = 0,
   speedMs = 1000,
   onPlay,
   onPause,
@@ -32,27 +33,26 @@ export function SimulationToolbar({
   onReset,
   onSpeedChange,
 }: SimulationToolbarProps) {
-  const isDemo = source === 'demo';
-  const isPlaying = isDemo && available && playbackStatus === 'playing';
-  const isAtEnd =
-    !isDemo ||
-    !available ||
-    totalSnapshots === 0 ||
-    currentIndex >= totalSnapshots - 1 ||
-    playbackStatus === 'finished';
+  const hasMultipleTicks = available && uniqueTicksCount > 1;
+  const isPlaying = hasMultipleTicks && playbackStatus === 'playing';
+  const canStepNext =
+    hasMultipleTicks && viewedIndex >= 0 && viewedIndex < uniqueTicksCount - 1;
+  const canReset = available && uniqueTicksCount > 0 && (viewedIndex > 0 || isPlaying);
 
   return (
-    <div className="toolbar" role="region" aria-label="Contrôles de simulation">
+    <div
+      className="toolbar"
+      role="region"
+      aria-label="Contrôles de visualisation locale"
+    >
       <button
         type="button"
         className={isPlaying ? 'active' : undefined}
-        disabled={!isDemo || !available}
+        disabled={!hasMultipleTicks}
         title={
-          !isDemo
-            ? 'La lecture est pilotée par le flux temps réel du backend'
-            : isPlaying
-              ? 'Mettre en pause la lecture locale des snapshots'
-              : 'Lancer ou reprendre la lecture locale des snapshots de démonstration'
+          isPlaying
+            ? 'Mettre en pause la relecture visuelle locale (sans interrompre le moteur ni le flux SSE)'
+            : 'Relire localement les ticks reçus (sans incidence sur l’exécution du moteur)'
         }
         onClick={isPlaying ? onPause : onPlay}
       >
@@ -61,8 +61,8 @@ export function SimulationToolbar({
 
       <button
         type="button"
-        disabled={isAtEnd}
-        title="Avancer au snapshot suivant de la démonstration"
+        disabled={!canStepNext}
+        title="Avancer d’un tick dans la visualisation locale"
         onClick={onStepNext}
       >
         Tick suivant
@@ -70,8 +70,8 @@ export function SimulationToolbar({
 
       <button
         type="button"
-        disabled={!isDemo || !available || (currentIndex === 0 && !isPlaying)}
-        title="Réinitialiser l’historique et revenir au premier snapshot de la démonstration"
+        disabled={!canReset}
+        title="Revenir au premier tick dans la visualisation locale (sans effacer l’historique)"
         onClick={onReset}
       >
         Réinitialiser
@@ -80,9 +80,9 @@ export function SimulationToolbar({
       <label className="toolbar-speed">
         <span>Vitesse de lecture</span>
         <select
-          disabled={!isDemo || !available}
+          disabled={!hasMultipleTicks}
           value={String(speedMs)}
-          title="Modifier la cadence de lecture locale"
+          title="Modifier la cadence de relecture visuelle locale"
           onChange={(e) =>
             onSpeedChange?.(Number(e.target.value) as PlaybackSpeedMs)
           }

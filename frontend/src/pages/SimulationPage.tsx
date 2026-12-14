@@ -4,34 +4,22 @@ import { InspectorPanel } from '../components/InspectorPanel';
 import { MapPanel } from '../components/MapPanel';
 import { SimulationToolbar } from '../components/SimulationToolbar';
 import { StatsPanel } from '../components/StatsPanel';
-import { useDemoMap } from '../hooks/useDemoMap';
 import type { SimulationResultsController } from '../hooks/useSimulationResults';
-import type { Config } from '../types';
 import { resolveSelectedAgent } from '../utils/agentInspection';
 import type { AgentSelection } from '../utils/agentInspection';
-import type { PresetId } from '../utils/configPresets';
 
 interface SimulationPageProps {
-  presetId: PresetId;
-  config: Config;
   results: SimulationResultsController;
-  onResetPreset: () => void;
 }
 
-export function SimulationPage({
-  presetId,
-  config,
-  results,
-  onResetPreset,
-}: SimulationPageProps) {
-  const { descriptor, map, loading: mapLoading, error: mapError } = useDemoMap(
-    config.Map,
-  );
+export function SimulationPage({ results }: SimulationPageProps) {
   const {
-    source,
-    compatibility,
-    loading: snapshotsLoading,
-    error: snapshotsError,
+    activeRun,
+    isStarting,
+    streamError,
+    streamClosedUnexpectedly,
+    invalidMessageCount,
+    lastInvalidMessageError,
     currentSnapshot,
     previousSnapshot,
     statistiques,
@@ -43,7 +31,8 @@ export function SimulationPage({
     viewedIndex,
     uniqueTicksCount,
     isViewingLatest,
-    playback,
+    visualPlaybackStatus,
+    speedMs,
     play,
     pause,
     stepNext,
@@ -53,12 +42,10 @@ export function SimulationPage({
     stepHistoryPrev,
     stepHistoryNext,
     followLatest,
+    reconnectStream,
   } = results;
 
-  const isDemoMode = source === 'demo';
-  const isResultAvailable = isDemoMode ? compatibility.compatible : true;
-
-  const selectionContextKey = `${source}:${results.history.runId}:${presetId}:${isResultAvailable ? 'ok' : 'custom'}`;
+  const selectionContextKey = activeRun ? activeRun.runId : 'idle';
   const [selectionEntry, setSelectionEntry] = useState<{
     contextKey: string;
     selection: AgentSelection | null;
@@ -93,31 +80,23 @@ export function SimulationPage({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [selectedAgent, selectionContextKey]);
 
-  const activeSnapshot = isResultAvailable ? currentSnapshot : null;
-  const activePreviousSnapshot = isResultAvailable ? previousSnapshot : null;
-
-  const playbackAvailable =
-    isResultAvailable &&
-    !snapshotsLoading &&
-    !snapshotsError &&
-    activeSnapshot !== null;
+  const hasResults = activeRun !== null && uniqueTicksCount > 0;
 
   const resolvedSelection = resolveSelectedAgent(
     selectedAgent,
-    activeSnapshot,
-    isResultAvailable ? statistiquesVoitures : null,
-    isResultAvailable ? statistiquesStations : null,
+    currentSnapshot,
+    statistiquesVoitures,
+    statistiquesStations,
   );
 
   return (
     <div>
       <SimulationToolbar
-        source={source}
-        available={playbackAvailable}
-        playbackStatus={playback.status}
-        currentIndex={playback.currentIndex}
-        totalSnapshots={playback.totalSnapshots}
-        speedMs={playback.speedMs}
+        available={hasResults}
+        playbackStatus={visualPlaybackStatus}
+        viewedIndex={viewedIndex}
+        uniqueTicksCount={uniqueTicksCount}
+        speedMs={speedMs}
         onPlay={play}
         onPause={pause}
         onStepNext={stepNext}
@@ -126,7 +105,7 @@ export function SimulationPage({
       />
 
       <HistoryNavigationBar
-        available={playbackAvailable}
+        available={hasResults}
         viewedTick={viewedTick}
         latestTick={latestTick}
         viewedIndex={viewedIndex}
@@ -138,36 +117,42 @@ export function SimulationPage({
         onFollowLatest={followLatest}
       />
 
-      {isDemoMode && !compatibility.compatible && (
-        <div className="demo-notice-bar" role="status">
-          <span>{compatibility.reason}</span>
-          <button
-            type="button"
-            className="btn-secondary-small"
-            onClick={onResetPreset}
-          >
-            Restaurer le scénario de référence
-          </button>
+      {streamError && (
+        <div className="demo-notice-bar demo-notice-error" role="alert">
+          <span>{streamError}</span>
+          {streamClosedUnexpectedly && activeRun && !results.isCompleted && (
+            <button
+              type="button"
+              className="btn-secondary-small"
+              onClick={reconnectStream}
+            >
+              Reconnecter le flux
+            </button>
+          )}
         </div>
       )}
 
-      {isResultAvailable && snapshotsError && (
+      {invalidMessageCount > 0 && lastInvalidMessageError && (
         <div className="demo-notice-bar demo-notice-error" role="alert">
-          <span>{snapshotsError}</span>
+          <span>
+            {invalidMessageCount === 1
+              ? '1 message SSE invalide ignoré : '
+              : `${invalidMessageCount} messages SSE invalides ignorés : `}
+            {lastInvalidMessageError}
+          </span>
         </div>
       )}
 
       <main className="sim-main">
         <MapPanel
-          map={map}
-          snapshot={activeSnapshot}
-          previousSnapshot={activePreviousSnapshot}
+          map={activeRun?.map ?? null}
+          snapshot={currentSnapshot}
+          previousSnapshot={previousSnapshot}
           selectedAgent={selectedAgent}
           onSelectAgent={setSelectedAgent}
-          title={descriptor.title}
-          attribution={descriptor.attribution}
-          loading={mapLoading}
-          error={mapError}
+          title={activeRun?.mapTitle ?? ''}
+          attribution={activeRun?.mapAttribution}
+          loading={isStarting}
         />
         <aside className="sim-aside">
           {resolvedSelection.status !== 'none' && (
@@ -180,10 +165,8 @@ export function SimulationPage({
             </div>
           )}
           <StatsPanel
-            statistiques={isResultAvailable ? statistiques : null}
-            statistiquesCumulees={
-              isResultAvailable ? statistiquesCumulees : null
-            }
+            statistiques={statistiques}
+            statistiquesCumulees={statistiquesCumulees}
             onSelectCar={(carId) =>
               setSelectedAgent({ kind: 'car', id: carId })
             }
@@ -194,11 +177,6 @@ export function SimulationPage({
               onSelectAgent={setSelectedAgent}
             />
           )}
-          <footer className="aside-footer">
-            {isDemoMode
-              ? 'Mode démonstration locale · résultats réels du moteur et du backend Go (hors ligne)'
-              : 'Mode connecté · résultats reçus depuis le backend Go'}
-          </footer>
         </aside>
       </main>
     </div>

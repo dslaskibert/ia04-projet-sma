@@ -2,7 +2,7 @@
 
 Interface web React + TypeScript pour le projet multi-agents **IA04** (UTC), destinée à visualiser et piloter la simulation Go d'un réseau urbain de bornes de recharge.
 
-> État actuel (**étape 09 — graphiques et résultats**) : page **Résultats** complète et statique (graphiques SVG natifs sans animation ni dépendance supplémentaire) exploitant l'historique unifié `ResultatBackend` : résumé provisoire/final et indicateurs cumulés, 8 courbes temporelles en lignes droites (états, batteries, occupation, files, temps, distances), comparaison entre stations (5 diagrammes en barres + tableau triable des 14 indicateurs), comparaison entre véhicules (recherche + tableau triable des 7 indicateurs) et sélecteur d'évolution individuelle d'un véhicule ou d'une station. Aucune connexion HTTP/SSE en direct (étape 10).
+> État actuel (**étape 10 — intégration complète du cycle de simulation**) : le frontend est connecté au serveur HTTP/SSE Go (`POST /api/simulation`, `GET /api/map`, `GET /api/events`) sur `http://localhost:8080` par défaut (surchargeable via `VITE_BACKEND_URL`). L'utilisateur configure les paramètres (préréglages ou configuration personnalisée), lance la simulation réelle sur le moteur Go, reçoit la `MapDefinition` et le flux SSE des `ResultatBackend` en temps réel, consulte les 51 indicateurs, inspecte véhicules et stations, navigue dans l'historique et exploite les graphiques et tableaux de la page **Résultats**. Les contrôles de lecture/pause/vitesse/réinitialisation pilotent uniquement la visualisation locale de l'historique reçu sans interrompre le moteur Go ni le flux SSE.
 
 ## Technologies utilisées
 
@@ -26,6 +26,20 @@ Depuis le répertoire `frontend/` :
 ```bash
 npm install
 ```
+
+## Exécution avec le backend Go
+
+1. Démarrer le serveur HTTP/SSE Go (écoute par défaut sur `http://localhost:8080`) :
+   ```bash
+   go run ./cmd/serveur
+   ```
+2. Depuis le répertoire `frontend/`, démarrer l'interface React (port `5173`, autorisé par CORS) :
+   ```bash
+   npm run dev
+   ```
+3. Ouvrir `http://localhost:5173`, choisir ou personnaliser une configuration dans l'onglet **Configuration**, puis cliquer sur **Lancer la simulation**.
+
+L'adresse du backend peut être modifiée sans changer le code via la variable d'environnement Vite `VITE_BACKEND_URL` (par défaut `http://localhost:8080`).
 
 ## Commandes disponibles
 
@@ -96,7 +110,9 @@ frontend/
     │   ├── ConfigurationPage.tsx # Page Configuration (formulaire complet et validation locale)
     │   └── ResultsPage.tsx       # Page Résultats (résumé, graphiques SVG statiques, tableaux et évolution individuelle)
     ├── services/
-    │   └── simulationStream.ts   # Service SSE paramétrable (EventSource, validation JSON ResultatBackend, isolation)
+    │   ├── simulationApi.ts      # Client HTTP natif Fetch (POST /api/simulation, GET /api/map, URL /api/events)
+    │   ├── simulationApi.test.ts # Tests du client HTTP et de la gestion des erreurs (400, 404, 409, 422, réseau)
+    │   └── simulationStream.ts   # Service SSE natif EventSource (validation JSON ResultatBackend, isolation)
     ├── utils/
     │   ├── agentInspection.ts    # Sélection, résolution dans les snapshots et formatage d'inspection
     │   ├── agentLayout.ts        # Positionnement visuel, associations bornes/files, orientation et hit targets
@@ -119,12 +135,11 @@ frontend/
     │   ├── statistics.test.tsx   # Tests des 51 indicateurs, formatage français et synchronisation historique
     │   └── statsFormatting.ts    # Formatage numérique français et unités (kWh, km, min, %, €, €/kWh)
     ├── hooks/
-    │   ├── useDemoMap.ts         # Chargement à la demande et mise en cache des cartes de démonstration
-    │   └── useSimulationResults.ts # Hook unifié (démonstration locale + flux backend SSE + historique partagé)
+    │   └── useSimulationResults.ts # Hook unifié (cycle HTTP/SSE complet, historique partagé et visualisation locale)
     ├── mocks/
-    │   ├── contracts.fixture.ts  # Fixtures statiques de développement et de test
-    │   ├── maps/                 # Fixtures MapDefinition réelles exportées depuis cmd/simulation
-    │   └── demos/                # Séquences réelles de ResultatBackend produites par backend.ConsommerSnapshots
+    │   ├── contracts.fixture.ts  # Fixtures statiques de test
+    │   ├── maps/                 # Fixtures MapDefinition utilisées uniquement par les tests unitaires
+    │   └── demos/                # Fixtures ResultatBackend utilisées uniquement par les tests unitaires
     ├── styles/
     │   ├── fonts.css             # Déclarations @font-face (GitLab Sans locale)
     │   ├── tokens.css            # Variables CSS (palette, typographie, dimensions V4)
@@ -174,23 +189,17 @@ Les types TypeScript sont directement dérivés des structures Go existantes dan
   - Les 51 indicateurs répartis dans `ResultatBackend` (`Statistiques`, `StatistiquesCumulees`, `StatistiquesVoitures`, `StatistiquesStations`) correspondent exactement aux structures Go, sans indicateur inventé.
 - **Configuration** : `config/config.go` et scénarios de référence dans `configs/` (`minimal.yaml`, `experience.yaml`, `compiegne_large.yaml`).
 
-## Points en attente pour la sérialisation et l'intégration future
+## Contrat HTTP/SSE intégré (étape 10)
 
-Plusieurs décisions techniques devront être confirmées avec le backend Go avant l'intégration complète du cycle de simulation (étape 10) :
+Le frontend communique directement avec les trois routes exposées par `backend/serveur.go` (documentées dans `docs/integration_frontend.md`) :
 
-1. **Absence de tags `json` sur `ResultatBackend` et les structs de statistiques (`backend/*.go`)** :
-   - Sans tags `json:"..."`, `encoding/json` en Go sérialise leurs champs exportés en **PascalCase** (`Snapshot`, `Statistiques`, `StatistiquesCumulees`, `StatistiquesVoitures`, `StatistiquesStations`, `NombreVoitures`, etc.).
-   - Les types TypeScript dans `src/types/backend.ts` et le validateur `src/services/simulationStream.ts` reflètent ce comportement effectif. Si des tags `json` en `camelCase` sont ajoutés côté backend, ils devront être alignés conjointement.
-2. **Tags uniquement YAML sur `config.Config` (`config/config.go`)** :
-   - `config/config.go` ne possède que des tags `yaml:"..."` en `snake_case` et aucun tag `json:"..."`.
-   - En Go, `encoding/json` ne lit pas les tags YAML : une sérialisation/désérialisation JSON directe utilise les noms des champs Go (PascalCase) et ne reconnaît pas les clés `snake_case` (comme `max_ticks`).
-   - Les types dans `src/types/config.ts` utilisent donc les noms de champs Go actuels et documentent en commentaire la clé YAML correspondante. Il faudra convenir d'un contrat JSON explicite (ajout de tags `json` dans `config/config.go` ou DTO dédié) avant d'envoyer une configuration par HTTP.
-3. **Endpoints HTTP et protocole SSE à confirmer avec le backend** :
-   - La branche `feat/backend` communique actuellement par channels Go (`Simu.Snapshots()` -> `backend.ConsommerSnapshots` -> `backend.ConsommerResultatsFrontend`) et n'expose pas encore de serveur HTTP/SSE.
-   - Restent à définir côté backend : les URL des routes (démarrage/arrêt, récupération de `MapDefinition`, flux SSE), le nom d'événement SSE (`message` par défaut ou nom personnalisé), la gestion éventuelle d'identifiants de session/simulation, le format exact de fermeture de flux et la configuration CORS.
-   - Le service `src/services/simulationStream.ts` accepte donc ces paramètres de manière injectable sans coder d'URL fictive en dur.
-4. **Cas limites et divergences mineures côté moteur/backend** :
-   - `simulation/simulator.go` démarre les ticks à `1` (pas de snapshot pour le tick `0`), fige `MapVersion` à `"v1"` et `MapEdge.Directed` à `false` (même lorsque `compiegne.go` connaît les sens uniques `oneWay`).
-   - Le moteur émet un snapshot final `completed` sur le même numéro de tick que le dernier snapshot `running` ; l'historique frontend (`src/utils/simulationHistory.ts`) met à jour ce tick sans le dupliquer tout en distinguant le nombre de messages reçus du nombre de ticks uniques/exécutés.
-   - `SimulationStatus` ne publie activement que `"running"` et `"completed"` (`idle`, `paused`, `stopped` sont commentés dans `api/types.go`).
-   - Le calcul de `AverageTravelTimeMin` et `TotalEnergyConsumedKWh` dans `simulation/snapshot.go` diffère partiellement de la description du PDF (moyenne sur tous les véhicules ayant `TravelTimeMin > 0` plutôt que les seuls arrivés ; énergie consommée approximée par `BatteryCapacityKWh - BatteryKWh`).
+1. **`POST /api/simulation`** : envoie `config.Config` en JSON **PascalCase** (`DisallowUnknownFields` côté Go) ; retourne `202 Accepted` (`{"status":"started"}`) ou une erreur JSON `{"error":"..."}` (`400`, `409`, `422`).
+2. **`GET /api/map`** : retourne la `MapDefinition` réelle en JSON **camelCase** (`version`, `nodes`, `edges`).
+3. **`GET /api/events`** : flux SSE standard (`text/event-stream`, événement `message`) émettant des `ResultatBackend` complets (`Snapshot` camelCase + 4 blocs statistiques PascalCase). Le flux se ferme automatiquement dès réception du statut `completed`. En cas de reconnexion sur la même exécution, l'historique complet est retransmis et dédupliqué par tick dans `src/utils/simulationHistory.ts`.
+
+### Notes connues côté moteur/backend
+
+- `simulation/simulator.go` démarre les ticks à `1`, fige `MapVersion` à `"v1"` et `MapEdge.Directed` à `false`.
+- Le dernier tick est émis deux fois (`running` puis `completed`) ; l'historique remplace l'entrée correspondante sans dupliquer le tick.
+- L'API ne propose pas de pause, d'arrêt ou de reprise distante du moteur : les boutons **Lire / Pause / Tick suivant / Réinitialiser / Vitesse** de la page **Simulation** contrôlent uniquement la visualisation locale de l'historique reçu.
+- `TempsMoyenAttente` porte uniquement sur les sessions d'attente terminées aux stations (`sum(TotalWaitingMin) / sum(CompletedWaits)`), tandis que `TempsTotalAttente` additionne les attentes cumulées de tous les véhicules (y compris en cours).

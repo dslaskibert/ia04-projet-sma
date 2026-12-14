@@ -33,7 +33,7 @@ export function MapPanel({
   previousSnapshot = null,
   selectedAgent = null,
   onSelectAgent,
-  title = 'Réseau routier',
+  title = '',
   attribution,
   loading = false,
   error = null,
@@ -99,9 +99,11 @@ export function MapPanel({
         ariaLabel={`Carte du réseau routier — ${title}`}
       />
 
-      <div className="map-label">
-        <b>{title}</b>
-      </div>
+      {title && (
+        <div className="map-label">
+          <b>{title}</b>
+        </div>
+      )}
 
       {attribution && (
         <div className="map-attribution">
@@ -125,17 +127,6 @@ export function MapPanel({
             <strong>Erreur de chargement</strong>
           </p>
           <p className="hint">{error}</p>
-        </div>
-      )}
-
-      {!loading && !error && !hasGeometry && (
-        <div className="map-placeholder" role="status">
-          <p>
-            <strong>Aucune géométrie cartographique à afficher</strong>
-          </p>
-          <p className="hint">
-            Vérifiez les dimensions de la carte dans l’onglet Configuration.
-          </p>
         </div>
       )}
 

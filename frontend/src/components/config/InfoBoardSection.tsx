@@ -3,7 +3,6 @@ import {
   formatNumberInput,
   parseNumberInput,
 } from '../../utils/configConversions';
-import { hasErrorsWithPrefix } from '../../utils/validateConfig';
 import type { ConfigErrors } from '../../utils/validateConfig';
 
 interface InfoBoardSectionProps {
@@ -12,12 +11,7 @@ interface InfoBoardSectionProps {
   onChange: (nextInfoBoard: InfoBoardConfig) => void;
 }
 
-const MODE_LABELS: Record<Exclude<InfoBoardMode, ''>, string> = {
-  perfect: 'Parfait (perfect)',
-  delayed: 'Retardé (delayed)',
-  noisy: 'Bruité (noisy)',
-  relayed: 'Relayé par les véhicules (relayed)',
-};
+const VALID_MODES = new Set<string>(['perfect', 'delayed', 'noisy', 'relayed']);
 
 export function InfoBoardSection({
   infoBoard,
@@ -25,11 +19,9 @@ export function InfoBoardSection({
   onChange,
 }: InfoBoardSectionProps) {
   const effectiveMode: Exclude<InfoBoardMode, ''> =
-    infoBoard.Mode && infoBoard.Mode in MODE_LABELS
+    infoBoard.Mode && VALID_MODES.has(infoBoard.Mode)
       ? (infoBoard.Mode as Exclude<InfoBoardMode, ''>)
       : 'perfect';
-
-  const hasInfoBoardErrors = hasErrorsWithPrefix(errors, ['InfoBoard']);
 
   return (
     <section
@@ -38,16 +30,7 @@ export function InfoBoardSection({
     >
       <h3 id="config-infoboard-title">Tableau d’information</h3>
 
-      <details className="config-details" open={hasInfoBoardErrors || undefined}>
-        <summary>
-          <span>Mode d’information : {MODE_LABELS[effectiveMode]}</span>
-          {hasInfoBoardErrors && (
-            <span className="summary-error-badge">Erreurs à corriger</span>
-          )}
-        </summary>
-
-        <div className="config-details-body">
-          <div className="config-grid">
+      <div className="config-grid">
             <div className="config-field">
               <label htmlFor="cfg-infoboard-mode">Qualité de l’information</label>
               <select
@@ -180,9 +163,7 @@ export function InfoBoardSection({
                 )}
               </div>
             )}
-          </div>
-        </div>
-      </details>
+      </div>
     </section>
   );
 }

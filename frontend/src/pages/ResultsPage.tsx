@@ -19,19 +19,11 @@ export function ResultsPage({
   presetId = DEFAULT_PRESET_ID,
   results = null,
 }: ResultsPageProps) {
-  const isDemoIncompatible =
-    results !== null &&
-    results.source === 'demo' &&
-    !results.compatibility.compatible;
-
   const entries = useMemo(
-    () =>
-      results && !isDemoIncompatible ? results.history.entries : [],
-    [results, isDemoIncompatible],
+    () => (results ? results.history.entries : []),
+    [results],
   );
-  const latest =
-    results && !isDemoIncompatible ? results.latestResult : null;
-
+  const latest = results ? results.latestResult : null;
   const runId = results?.history.runId ?? 'none';
 
   const [evolutionSelection, setEvolutionSelection] = useState<{
@@ -50,7 +42,8 @@ export function ResultsPage({
     [entries],
   );
 
-  const preset = getPresetById(presetId);
+  const scenarioLabel =
+    results?.activeRun?.scenarioLabel ?? getPresetById(presetId).label;
 
   const handleSelectStation = (stationId: string) => {
     setEvolutionSelection({ runId, kind: 'station', id: stationId });
@@ -70,9 +63,8 @@ export function ResultsPage({
             Aucun résultat enregistré pour le moment.
           </p>
           <p className="hint">
-            {isDemoIncompatible
-              ? 'La configuration actuelle a été modifiée par rapport au scénario de référence. Restaurez le scénario dans Configuration ou Simulation pour consulter les résultats de démonstration.'
-              : 'Lancez la lecture depuis l’onglet Simulation ou connectez le backend Go pour collecter l’historique par tick.'}
+            Lancez une simulation depuis l’onglet Configuration pour collecter
+            les résultats produits par le backend Go.
           </p>
         </section>
       ) : (
@@ -81,9 +73,9 @@ export function ResultsPage({
             latest={latest}
             source={results.source}
             isCompleted={results.isCompleted}
-            scenarioLabel={preset.label}
-            isExcerpt={results.compatibility.meta.isExcerpt}
-            excerptNote={results.compatibility.meta.excerptNote}
+            scenarioLabel={scenarioLabel}
+            isExcerpt={false}
+            excerptNote={null}
           />
 
           <section

@@ -3,7 +3,6 @@ import {
   formatNumberInput,
   parseNumberInput,
 } from '../../utils/configConversions';
-import { hasErrorsWithPrefix } from '../../utils/validateConfig';
 import type { ConfigErrors } from '../../utils/validateConfig';
 
 interface GridSectionProps {
@@ -20,7 +19,6 @@ export function GridSection({
   onChange,
 }: GridSectionProps) {
   const enabled = grid !== null && grid !== undefined;
-  const hasGridErrors = hasErrorsWithPrefix(errors, ['Grid']);
 
   const updateHourRange = (
     field: 'OffPeakHours' | 'PeakHours',
@@ -85,16 +83,11 @@ export function GridSection({
           puissance illimitée et tarif de base fixe des stations.
         </p>
       ) : (
-        <details className="config-details" open={hasGridErrors || undefined}>
-          <summary>
-            <span>Paramètres du réseau électrique et tranches horaires</span>
-            {hasGridErrors && (
-              <span className="summary-error-badge">Erreurs à corriger</span>
-            )}
-          </summary>
-
-          <div className="config-details-body">
-            <div className="config-grid">
+        <div className="config-subblock">
+          <h4 className="config-subblock-title">
+            Paramètres du réseau électrique et tranches horaires
+          </h4>
+          <div className="config-grid">
               <div className="config-field">
                 <label htmlFor="cfg-grid-capacity">Capacité maximale (kW)</label>
                 <input
@@ -367,8 +360,7 @@ export function GridSection({
                 + Ajouter une tranche de pointe
               </button>
             </div>
-          </div>
-        </details>
+        </div>
       )}
     </section>
   );

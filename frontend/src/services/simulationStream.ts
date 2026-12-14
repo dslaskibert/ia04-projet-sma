@@ -61,7 +61,7 @@ export interface SimulationStreamCallbacks {
   onStatusChange?: (status: StreamConnectionStatus, runId: string) => void;
   onResult: (result: ResultatBackend, runId: string) => void;
   onInvalidMessage?: (error: string, rawData: string, runId: string) => void;
-  onError?: (error: string, runId: string) => void;
+  onError?: (error: string, runId: string, closed?: boolean) => void;
 }
 
 export interface SimulationStreamOptions extends SimulationStreamCallbacks {
@@ -693,11 +693,15 @@ export function createSimulationStreamManager(): SimulationStreamManager {
         if (active?.token !== token) {
           return;
         }
+        const isClosed = source.readyState === 2;
         status = 'error';
         options.onStatusChange?.('error', options.runId);
         options.onError?.(
-          'Erreur de connexion au flux SSE du backend.',
+          isClosed
+            ? 'Connexion SSE interrompue ou refusée par le backend.'
+            : 'Connexion SSE interrompue, tentative de reconnexion en cours…',
           options.runId,
+          isClosed,
         );
       };
 

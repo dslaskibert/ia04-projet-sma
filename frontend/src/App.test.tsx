@@ -18,7 +18,8 @@ describe('Structure visuelle, navigation et configuration', () => {
     expect(html).toContain('Simulation');
     expect(html).toContain('Résultats');
     expect(html).toContain('aria-current="page">Simulation<');
-    expect(html).toContain('Grille régulière — 10×5');
+    expect(html).not.toContain('Aucune simulation lancée');
+    expect(html).not.toContain('Configurer et lancer');
     expect(html).not.toContain('Mode démonstration · moteur non connecté');
     expect(html).not.toContain('Tick —');
     expect(html).toContain('État de la simulation');
@@ -44,7 +45,7 @@ describe('Structure visuelle, navigation et configuration', () => {
     expect(html).toContain('aria-label="Zoomer"');
   });
 
-  it('affiche le formulaire de Configuration avec presets, sections et bouton Lancer désactivé', () => {
+  it('affiche le formulaire de Configuration avec presets, sections et bouton Lancer actif si valide', () => {
     const html = renderToStaticMarkup(
       <App initialPage="config" initialPresetId="minimal" />,
     );
@@ -57,11 +58,16 @@ describe('Structure visuelle, navigation et configuration', () => {
     expect(html).toContain('Restaurer le scénario');
     expect(html).toContain('Un tick correspond exactement à une minute simulée.');
     expect(html).toContain('Paramètres généraux');
+    expect(html).toContain('Paramètres avancés des véhicules');
+    expect(html).toContain('Bornes de prix et pannes des bornes');
+    expect(html).toContain('Positions des stations sur la grille');
     expect(html).toContain('Stations de recharge');
     expect(html).toContain('Réseau électrique');
     expect(html).toContain('Tableau d’information');
+    expect(html).not.toContain('<details');
     expect(html).toContain('Configuration valide selon les règles du moteur Go.');
     expect(html).toContain('Lancer la simulation');
+    expect(html).not.toContain('Envoi au backend non encore connecté');
     expect(html).not.toContain('Zone de la carte');
   });
 

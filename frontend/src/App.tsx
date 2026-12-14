@@ -15,26 +15,44 @@ import type { PresetId } from './utils/configPresets';
 interface AppProps {
   initialPage?: AppPage;
   initialPresetId?: PresetId;
+  backendBaseUrl?: string;
 }
 
 export function App({
   initialPage = 'simulation',
   initialPresetId = DEFAULT_PRESET_ID,
+  backendBaseUrl,
 }: AppProps) {
   const [currentPage, setCurrentPage] = useState<AppPage>(initialPage);
   const [presetId, setPresetId] = useState<PresetId>(initialPresetId);
   const [config, setConfig] = useState<Config>(() =>
     createConfigFromPreset(initialPresetId),
   );
-  const results = useSimulationResults(presetId, config);
+  const results = useSimulationResults(backendBaseUrl);
 
   const handleSelectPreset = (nextPresetId: PresetId) => {
     setPresetId(nextPresetId);
     setConfig(createConfigFromPreset(nextPresetId));
+    results.clearStartError();
   };
 
   const handleResetPreset = () => {
     setConfig(createConfigFromPreset(presetId));
+    results.clearStartError();
+  };
+
+  const handleChangeConfig = (nextConfig: Config) => {
+    setConfig(nextConfig);
+    if (results.startError) {
+      results.clearStartError();
+    }
+  };
+
+  const handleLaunchSimulation = async () => {
+    const started = await results.launchSimulation(config, presetId);
+    if (started) {
+      setCurrentPage('simulation');
+    }
   };
 
   return (
@@ -44,19 +62,16 @@ export function App({
         <ConfigurationPage
           presetId={presetId}
           config={config}
+          isStarting={results.isStarting}
+          isBackendRunning={results.isBackendRunning}
+          startError={results.startError}
           onSelectPreset={handleSelectPreset}
           onResetPreset={handleResetPreset}
-          onChangeConfig={setConfig}
+          onChangeConfig={handleChangeConfig}
+          onLaunchSimulation={handleLaunchSimulation}
         />
       )}
-      {currentPage === 'simulation' && (
-        <SimulationPage
-          presetId={presetId}
-          config={config}
-          results={results}
-          onResetPreset={handleResetPreset}
-        />
-      )}
+      {currentPage === 'simulation' && <SimulationPage results={results} />}
       {currentPage === 'results' && (
         <ResultsPage presetId={presetId} results={results} />
       )}

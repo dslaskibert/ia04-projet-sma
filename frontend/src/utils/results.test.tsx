@@ -27,8 +27,7 @@ import {
   entryFromDemoSnapshot,
   selectHistoryTick,
 } from './simulationHistory';
-import { checkDemoCompatibility, loadDemoResults } from './snapshotPlayback';
-import { createConfigFromPreset } from './configPresets';
+import { loadDemoResults } from './snapshotPlayback';
 
 function makeEntryAtTick(
   tick: number,
@@ -271,17 +270,21 @@ describe('Rendu de la page Résultats, états provisoire/final, sans données et
     }
 
     const latest = history.entries[history.entries.length - 1];
-    const compat = checkDemoCompatibility(
-      'experience',
-      createConfigFromPreset('experience'),
-    );
 
     const controllerStub = {
-      source: 'demo',
-      compatibility: compat,
-      loading: false,
-      error: null,
-      streamStatus: 'idle',
+      source: 'backend',
+      activeRun: {
+        runId: 'backend-1',
+        map: { version: 'v1', nodes: [], edges: [] },
+        mapTitle: 'Compiègne — Centre-ville',
+        scenarioLabel: 'Compiègne — Centre-ville',
+      },
+      isStarting: false,
+      isBackendRunning: false,
+      startError: null,
+      streamStatus: 'closed',
+      streamError: null,
+      streamClosedUnexpectedly: false,
       invalidMessageCount: 0,
       lastInvalidMessageError: null,
       currentResult: history.entries[2], // tick 3 sélectionné sur Simulation
@@ -301,7 +304,8 @@ describe('Rendu de la page Résultats, états provisoire/final, sans données et
       messagesReceived: 26,
       isViewingLatest: false,
       isCompleted: true,
-      playback: { currentIndex: 25, totalSnapshots: 26, status: 'finished', speedMs: 1000 },
+      visualPlaybackStatus: 'finished',
+      speedMs: 1000,
       play: () => undefined,
       pause: () => undefined,
       stepNext: () => undefined,
@@ -312,6 +316,9 @@ describe('Rendu de la page Résultats, états provisoire/final, sans données et
       stepHistoryPrev: () => undefined,
       stepHistoryNext: () => undefined,
       followLatest: () => undefined,
+      launchSimulation: async () => true,
+      reconnectStream: () => undefined,
+      clearStartError: () => undefined,
       connectBackendStream: () => undefined,
       disconnectBackendStream: () => undefined,
       ingestBackendResult: () => undefined,

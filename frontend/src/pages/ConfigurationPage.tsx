@@ -17,17 +17,25 @@ import { validateConfig } from '../utils/validateConfig';
 interface ConfigurationPageProps {
   presetId: PresetId;
   config: Config;
+  isStarting?: boolean;
+  isBackendRunning?: boolean;
+  startError?: string | null;
   onSelectPreset: (presetId: PresetId) => void;
   onResetPreset: () => void;
   onChangeConfig: (nextConfig: Config) => void;
+  onLaunchSimulation?: () => void;
 }
 
 export function ConfigurationPage({
   presetId,
   config,
+  isStarting = false,
+  isBackendRunning = false,
+  startError = null,
   onSelectPreset,
   onResetPreset,
   onChangeConfig,
+  onLaunchSimulation,
 }: ConfigurationPageProps) {
   const [savedGrid, setSavedGrid] = useState<GridConfig>(() =>
     createDefaultGridConfig(),
@@ -166,16 +174,35 @@ export function ConfigurationPage({
             <button
               type="button"
               className="active"
-              disabled
-              title="Le lancement de la simulation sera activé lors de l'intégration avec le backend Go (étapes 07 et 10)"
+              disabled={
+                errorCount > 0 ||
+                isStarting ||
+                isBackendRunning ||
+                !onLaunchSimulation
+              }
+              title={
+                errorCount > 0
+                  ? 'Corrigez les erreurs de configuration avant de lancer'
+                  : isBackendRunning
+                    ? 'Une simulation est déjà en cours d’exécution sur le backend'
+                    : 'Envoyer la configuration au backend Go et démarrer la simulation'
+              }
+              onClick={() => onLaunchSimulation?.()}
             >
-              Lancer la simulation
+              {isStarting ? 'Démarrage en cours…' : 'Lancer la simulation'}
             </button>
-            <span className="hint">
-              Envoi au backend non encore connecté (prévu lors de l’intégration
-              HTTP/SSE).
-            </span>
+            {isBackendRunning && (
+              <span className="hint" role="status">
+                Une simulation est déjà en cours sur le backend.
+              </span>
+            )}
           </div>
+
+          {startError && (
+            <p className="field-error config-launch-error" role="alert">
+              {startError}
+            </p>
+          )}
         </div>
       </form>
     </main>

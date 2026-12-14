@@ -8,7 +8,6 @@ import {
   createMapConfigForType,
 } from '../../utils/configPresets';
 import type { CompiegneMapVariant } from '../../utils/configPresets';
-import { hasErrorsWithPrefix } from '../../utils/validateConfig';
 import type { ConfigErrors } from '../../utils/validateConfig';
 
 interface MapSectionProps {
@@ -20,11 +19,6 @@ interface MapSectionProps {
 export function MapSection({ map, errors, onChange }: MapSectionProps) {
   const stationPositions = map.StationPositions ?? [];
   const stationLatLons = map.StationLatLons ?? [];
-
-  const hasStationErrors = hasErrorsWithPrefix(errors, [
-    'Map.StationPositions',
-    'Map.StationLatLons',
-  ]);
 
   const handleTypeChange = (nextType: MapType) => {
     if (nextType === map.Type) {
@@ -209,161 +203,145 @@ export function MapSection({ map, errors, onChange }: MapSectionProps) {
       </div>
 
       {map.Type === 'grid' ? (
-        <details className="config-details" open={hasStationErrors || undefined}>
-          <summary>
-            <span>
-              Positions des stations sur la grille ({stationPositions.length})
-            </span>
-            {hasStationErrors && (
-              <span className="summary-error-badge">Erreurs à corriger</span>
-            )}
-          </summary>
+        <div className="config-subblock">
+          <h4 className="config-subblock-title">
+            Positions des stations sur la grille ({stationPositions.length})
+          </h4>
+          <p className="hint">
+            Coordonnées entières (x, y) comprises dans la grille [0, largeur −
+            1] × [0, hauteur − 1].
+          </p>
 
-          <div className="config-details-body">
-            <p className="hint">
-              Coordonnées entières (x, y) comprises dans la grille [0, largeur −
-              1] × [0, hauteur − 1].
-            </p>
-
-            {stationPositions.map((pos, index) => {
-              const rowError = errors[`Map.StationPositions.${index}`];
-              return (
-                <div className="config-list-item" key={index}>
-                  <div className="config-pair-row">
-                    <span className="config-row-label">Station {index + 1}</span>
-                    <label className="inline-field">
-                      <span>x</span>
-                      <input
-                        type="number"
-                        step="1"
-                        aria-label={`Station ${index + 1} coordonnée x`}
-                        value={formatNumberInput(pos[0])}
-                        aria-invalid={Boolean(rowError)}
-                        onChange={(e) =>
-                          updateGridStation(index, 0, e.target.value)
-                        }
-                      />
-                    </label>
-                    <label className="inline-field">
-                      <span>y</span>
-                      <input
-                        type="number"
-                        step="1"
-                        aria-label={`Station ${index + 1} coordonnée y`}
-                        value={formatNumberInput(pos[1])}
-                        aria-invalid={Boolean(rowError)}
-                        onChange={(e) =>
-                          updateGridStation(index, 1, e.target.value)
-                        }
-                      />
-                    </label>
-                    <button
-                      type="button"
-                      className="btn-secondary-small"
-                      onClick={() => removeGridStation(index)}
-                    >
-                      Retirer
-                    </button>
-                  </div>
-                  {rowError && (
-                    <span className="field-error" role="alert">
-                      {rowError}
-                    </span>
-                  )}
+          {stationPositions.map((pos, index) => {
+            const rowError = errors[`Map.StationPositions.${index}`];
+            return (
+              <div className="config-list-item" key={index}>
+                <div className="config-pair-row">
+                  <span className="config-row-label">Station {index + 1}</span>
+                  <label className="inline-field">
+                    <span>x</span>
+                    <input
+                      type="number"
+                      step="1"
+                      aria-label={`Station ${index + 1} coordonnée x`}
+                      value={formatNumberInput(pos[0])}
+                      aria-invalid={Boolean(rowError)}
+                      onChange={(e) =>
+                        updateGridStation(index, 0, e.target.value)
+                      }
+                    />
+                  </label>
+                  <label className="inline-field">
+                    <span>y</span>
+                    <input
+                      type="number"
+                      step="1"
+                      aria-label={`Station ${index + 1} coordonnée y`}
+                      value={formatNumberInput(pos[1])}
+                      aria-invalid={Boolean(rowError)}
+                      onChange={(e) =>
+                        updateGridStation(index, 1, e.target.value)
+                      }
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    className="btn-secondary-small"
+                    onClick={() => removeGridStation(index)}
+                  >
+                    Retirer
+                  </button>
                 </div>
-              );
-            })}
+                {rowError && (
+                  <span className="field-error" role="alert">
+                    {rowError}
+                  </span>
+                )}
+              </div>
+            );
+          })}
 
-            <button
-              type="button"
-              className="btn-secondary-small"
-              onClick={addGridStation}
-            >
-              + Ajouter une station
-            </button>
-          </div>
-        </details>
+          <button
+            type="button"
+            className="btn-secondary-small"
+            onClick={addGridStation}
+          >
+            + Ajouter une station
+          </button>
+        </div>
       ) : (
-        <details className="config-details" open={hasStationErrors || undefined}>
-          <summary>
-            <span>
-              Emplacements GPS des stations ({stationLatLons.length})
+        <div className="config-subblock">
+          <h4 className="config-subblock-title">
+            Emplacements GPS des stations ({stationLatLons.length})
+          </h4>
+          <p className="hint">
+            Chaque station est associée par le moteur au nœud routier le plus
+            proche des coordonnées GPS (latitude, longitude).
+          </p>
+
+          {errors['Map.StationLatLons'] && (
+            <span className="field-error" role="alert">
+              {errors['Map.StationLatLons']}
             </span>
-            {hasStationErrors && (
-              <span className="summary-error-badge">Erreurs à corriger</span>
-            )}
-          </summary>
+          )}
 
-          <div className="config-details-body">
-            <p className="hint">
-              Chaque station est associée par le moteur au nœud routier le plus
-              proche des coordonnées GPS (latitude, longitude).
-            </p>
-
-            {errors['Map.StationLatLons'] && (
-              <span className="field-error" role="alert">
-                {errors['Map.StationLatLons']}
-              </span>
-            )}
-
-            {stationLatLons.map((pos, index) => {
-              const rowError = errors[`Map.StationLatLons.${index}`];
-              return (
-                <div className="config-list-item" key={index}>
-                  <div className="config-pair-row">
-                    <span className="config-row-label">Station {index + 1}</span>
-                    <label className="inline-field">
-                      <span>Lat.</span>
-                      <input
-                        type="number"
-                        step="0.0001"
-                        aria-label={`Station ${index + 1} latitude`}
-                        value={formatNumberInput(pos[0])}
-                        aria-invalid={Boolean(rowError)}
-                        onChange={(e) =>
-                          updateLatLonStation(index, 0, e.target.value)
-                        }
-                      />
-                    </label>
-                    <label className="inline-field">
-                      <span>Lon.</span>
-                      <input
-                        type="number"
-                        step="0.0001"
-                        aria-label={`Station ${index + 1} longitude`}
-                        value={formatNumberInput(pos[1])}
-                        aria-invalid={Boolean(rowError)}
-                        onChange={(e) =>
-                          updateLatLonStation(index, 1, e.target.value)
-                        }
-                      />
-                    </label>
-                    <button
-                      type="button"
-                      className="btn-secondary-small"
-                      onClick={() => removeLatLonStation(index)}
-                    >
-                      Retirer
-                    </button>
-                  </div>
-                  {rowError && (
-                    <span className="field-error" role="alert">
-                      {rowError}
-                    </span>
-                  )}
+          {stationLatLons.map((pos, index) => {
+            const rowError = errors[`Map.StationLatLons.${index}`];
+            return (
+              <div className="config-list-item" key={index}>
+                <div className="config-pair-row">
+                  <span className="config-row-label">Station {index + 1}</span>
+                  <label className="inline-field">
+                    <span>Lat.</span>
+                    <input
+                      type="number"
+                      step="0.0001"
+                      aria-label={`Station ${index + 1} latitude`}
+                      value={formatNumberInput(pos[0])}
+                      aria-invalid={Boolean(rowError)}
+                      onChange={(e) =>
+                        updateLatLonStation(index, 0, e.target.value)
+                      }
+                    />
+                  </label>
+                  <label className="inline-field">
+                    <span>Lon.</span>
+                    <input
+                      type="number"
+                      step="0.0001"
+                      aria-label={`Station ${index + 1} longitude`}
+                      value={formatNumberInput(pos[1])}
+                      aria-invalid={Boolean(rowError)}
+                      onChange={(e) =>
+                        updateLatLonStation(index, 1, e.target.value)
+                      }
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    className="btn-secondary-small"
+                    onClick={() => removeLatLonStation(index)}
+                  >
+                    Retirer
+                  </button>
                 </div>
-              );
-            })}
+                {rowError && (
+                  <span className="field-error" role="alert">
+                    {rowError}
+                  </span>
+                )}
+              </div>
+            );
+          })}
 
-            <button
-              type="button"
-              className="btn-secondary-small"
-              onClick={addLatLonStation}
-            >
-              + Ajouter une station
-            </button>
-          </div>
-        </details>
+          <button
+            type="button"
+            className="btn-secondary-small"
+            onClick={addLatLonStation}
+          >
+            + Ajouter une station
+          </button>
+        </div>
       )}
     </section>
   );

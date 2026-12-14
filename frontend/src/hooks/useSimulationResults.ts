@@ -1,16 +1,17 @@
 /**
- * Hook unifié de réception et de gestion des résultats de simulation.
- *
- * Alimente de manière cohérente les composants de visualisation et d'inspection
- * à partir de deux sources :
- * - "demo" : séquences locales réelles produites par le moteur Go.
- * - "backend" : flux SSE de ResultatBackend (préparé pour l'intégration étape 10).
- *
- * Expose le snapshot courant, les 4 blocs de statistiques du backend (ou null si
- * indisponibles en mode démo) et l'historique complet pour les étapes 08 et 09.
+ * Hook unifié pilotant le cycle complet de simulation avec le backend HTTP/SSE Go :
+ * 1. Validation locale -> POST /api/simulation -> GET /api/map -> GET /api/events.
+ * 2. Stockage ordonné et dédupliqué des ResultatBackend dans SimulationHistoryState.
+ * 3. Contrôles locaux de lecture et navigation temporelle sur l'historique reçu
+ *    (sans jamais interrompre le moteur Go ni la réception SSE).
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  fetchSimulationMap,
+  getSimulationEventsUrl,
+  startSimulation,
+} from '../services/simulationApi';
 import { createSimulationStreamManager } from '../services/simulationStream';
 import type {
   SimulationStreamManager,
@@ -19,6 +20,7 @@ import type {
 } from '../services/simulationStream';
 import type {
   Config,
+  MapDefinition,
   ResultatBackend,
   SimulationDataSource,
   SimulationResultEntry,
@@ -28,7 +30,10 @@ import type {
   StatistiquesStation,
   StatistiquesVoiture,
 } from '../types';
+import { getPresetById } from '../utils/configPresets';
 import type { PresetId } from '../utils/configPresets';
+import { resolveMapDescriptor } from '../utils/mapLoader';
+import type { MapAttribution } from '../utils/mapLoader';
 import {
   appendSimulationResult,
   createEmptyHistoryState,
@@ -50,36 +55,25 @@ import {
   stepHistoryPrevious,
 } from '../utils/simulationHistory';
 import type { SimulationHistoryState } from '../utils/simulationHistory';
-import {
-  checkDemoCompatibility,
-  loadDemoResults,
-} from '../utils/snapshotPlayback';
-import type {
-  DemoCompatibilityResult,
-  PlaybackSpeedMs,
-  PlaybackState,
-  PlaybackStatus,
-} from '../utils/snapshotPlayback';
+import { areConfigsEqual } from '../utils/snapshotPlayback';
+import type { PlaybackSpeedMs, PlaybackStatus } from '../utils/snapshotPlayback';
+import { validateConfig } from '../utils/validateConfig';
 
-interface LoadedSequenceState {
-  presetId: PresetId | null;
-  results: ResultatBackend[];
-  error: string | null;
-}
-
-interface DemoSessionState {
-  key: string;
-  runCounter: number;
-  feedIndex: number;
-  playbackStatus: PlaybackStatus;
-  speedMs: PlaybackSpeedMs;
-  history: SimulationHistoryState;
+export interface ActiveSimulationRun {
+  runId: string;
+  map: MapDefinition;
+  mapTitle: string;
+  mapAttribution?: MapAttribution;
+  scenarioLabel: string;
 }
 
 interface BackendSessionState {
+  activeRun: ActiveSimulationRun | null;
   history: SimulationHistoryState;
   streamStatus: StreamConnectionStatus;
   streamError: string | null;
+  streamClosedUnexpectedly: boolean;
+  isBackendRunning: boolean;
   invalidMessageCount: number;
   lastInvalidMessageError: string | null;
 }
@@ -93,12 +87,14 @@ export type ConnectBackendStreamOptions = Omit<
 };
 
 export interface SimulationResultsController {
-  /** Origine active des résultats ('demo' ou 'backend'). */
   source: SimulationDataSource;
-  compatibility: DemoCompatibilityResult;
-  loading: boolean;
-  error: string | null;
+  activeRun: ActiveSimulationRun | null;
+  isStarting: boolean;
+  isBackendRunning: boolean;
+  startError: string | null;
   streamStatus: StreamConnectionStatus;
+  streamError: string | null;
+  streamClosedUnexpectedly: boolean;
   invalidMessageCount: number;
   lastInvalidMessageError: string | null;
 
@@ -111,7 +107,7 @@ export interface SimulationResultsController {
   statistiquesVoitures: StatistiquesVoiture[] | null;
   statistiquesStations: StatistiquesStation[] | null;
 
-  /** Historique complet et métadonnées temporelles (préparés pour les étapes 08 et 09). */
+  /** Historique complet et métadonnées temporelles. */
   history: SimulationHistoryState;
   latestResult: SimulationResultEntry | null;
   viewedTick: number | null;
@@ -123,8 +119,9 @@ export interface SimulationResultsController {
   isViewingLatest: boolean;
   isCompleted: boolean;
 
-  /** Contrôles de lecture locale (mode démonstration). */
-  playback: PlaybackState;
+  /** Contrôles de visualisation locale sur l'historique reçu. */
+  visualPlaybackStatus: PlaybackStatus;
+  speedMs: PlaybackSpeedMs;
   play: () => void;
   pause: () => void;
   stepNext: () => void;
@@ -138,366 +135,328 @@ export interface SimulationResultsController {
   stepHistoryNext: () => void;
   followLatest: () => void;
 
-  /** Couche SSE préparée pour l'intégration future du backend (étape 10). */
+  /** Cycle HTTP/SSE complet avec le backend Go. */
+  launchSimulation: (config: Config, presetId: PresetId) => Promise<boolean>;
+  reconnectStream: () => void;
+  clearStartError: () => void;
   connectBackendStream: (options: ConnectBackendStreamOptions) => void;
-  disconnectBackendStream: (returnToDemo?: boolean) => void;
+  disconnectBackendStream: () => void;
   ingestBackendResult: (result: ResultatBackend, runId?: string) => void;
 }
 
-function buildDemoSession(
-  key: string,
-  presetId: PresetId,
-  results: readonly ResultatBackend[],
-  speedMs: PlaybackSpeedMs,
-  runCounter: number,
-  initialStatus?: PlaybackStatus,
-): DemoSessionState {
-  const runId = `demo-${presetId}-${runCounter}`;
-  let history = createEmptyHistoryState(runId, 'demo');
-  if (results.length > 0) {
-    history = appendSimulationResult(
-      history,
-      entryFromBackendResult(results[0]),
-      { runId },
-    );
+function resolveScenarioLabel(config: Config, presetId: PresetId): string {
+  const preset = getPresetById(presetId);
+  if (areConfigsEqual(config, preset.config)) {
+    return preset.label;
   }
-  const defaultStatus: PlaybackStatus =
-    results.length <= 1 ? 'finished' : 'ready';
-
-  return {
-    key,
-    runCounter,
-    feedIndex: 0,
-    playbackStatus: initialStatus ?? defaultStatus,
-    speedMs,
-    history,
-  };
-}
-
-function advanceDemoSession(
-  session: DemoSessionState,
-  results: readonly ResultatBackend[],
-  options?: { followLatestAfterStep?: boolean; forcePaused?: boolean },
-): DemoSessionState {
-  if (results.length === 0) {
-    return session;
-  }
-  const lastIndex = results.length - 1;
-  if (session.feedIndex >= lastIndex) {
-    const nextHistory = options?.followLatestAfterStep
-      ? followLatestHistory(session.history)
-      : session.history;
-    return {
-      ...session,
-      feedIndex: lastIndex,
-      playbackStatus: 'finished',
-      history: nextHistory,
-    };
-  }
-
-  const nextIndex = session.feedIndex + 1;
-  let nextHistory = appendSimulationResult(
-    session.history,
-    entryFromBackendResult(results[nextIndex]),
-    { runId: session.history.runId },
-  );
-  if (options?.followLatestAfterStep) {
-    nextHistory = followLatestHistory(nextHistory);
-  }
-
-  const reachedEnd = nextIndex >= lastIndex;
-  const nextStatus: PlaybackStatus = reachedEnd
-    ? 'finished'
-    : options?.forcePaused
-      ? 'paused'
-      : session.playbackStatus;
-
-  return {
-    ...session,
-    feedIndex: nextIndex,
-    playbackStatus: nextStatus,
-    history: nextHistory,
-  };
+  const mapDescriptor = resolveMapDescriptor(config.Map);
+  return `Configuration personnalisée — ${mapDescriptor.title}`;
 }
 
 export function useSimulationResults(
-  presetId: PresetId,
-  config: Config,
+  backendBaseUrl?: string,
 ): SimulationResultsController {
-  const compatibility = useMemo(
-    () => checkDemoCompatibility(presetId, config),
-    [presetId, config],
-  );
+  const [isStarting, setIsStarting] = useState(false);
+  const [startError, setStartError] = useState<string | null>(null);
+  const [visualPlaying, setVisualPlaying] = useState(false);
+  const [speedMs, setSpeedMsState] = useState<PlaybackSpeedMs>(1000);
 
-  const [source, setSource] = useState<SimulationDataSource>('demo');
+  const [session, setSession] = useState<BackendSessionState>(() => ({
+    activeRun: null,
+    history: createEmptyHistoryState('idle-0', 'backend'),
+    streamStatus: 'idle',
+    streamError: null,
+    streamClosedUnexpectedly: false,
+    isBackendRunning: false,
+    invalidMessageCount: 0,
+    lastInvalidMessageError: null,
+  }));
 
-  const [loaded, setLoaded] = useState<LoadedSequenceState>({
-    presetId: null,
-    results: [],
-    error: null,
-  });
-
-  const [demoSession, setDemoSession] = useState<DemoSessionState>(() =>
-    buildDemoSession('none', presetId, [], 1000, 0),
-  );
-
-  const [backendSession, setBackendSession] = useState<BackendSessionState>(
-    () => ({
-      history: createEmptyHistoryState('backend-0', 'backend'),
-      streamStatus: 'idle',
-      streamError: null,
-      invalidMessageCount: 0,
-      lastInvalidMessageError: null,
-    }),
-  );
-
-  const backendRunCounterRef = useRef(0);
+  const isStartingRef = useRef(false);
+  const isBackendRunningRef = useRef(false);
+  const runCounterRef = useRef(0);
   const streamManagerRef = useRef<SimulationStreamManager | null>(null);
 
-  // Fermeture propre de toute connexion SSE au démontage
+  useEffect(() => {
+    isBackendRunningRef.current = session.isBackendRunning;
+  }, [session.isBackendRunning]);
+
+  // Fermeture propre de l'EventSource au démontage
   useEffect(() => {
     return () => {
       streamManagerRef.current?.disconnect();
     };
   }, []);
 
-  // Chargement à la demande de la séquence de démonstration réelle
+  // Minuteur de relecture visuelle locale (sans incidence sur le moteur Go ni sur le SSE)
   useEffect(() => {
-    if (!compatibility.compatible) {
-      return;
-    }
-    let cancelled = false;
-
-    loadDemoResults(compatibility.presetId)
-      .then((results) => {
-        if (!cancelled) {
-          setLoaded({
-            presetId: compatibility.presetId,
-            results,
-            error: null,
-          });
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setLoaded({
-            presetId: compatibility.presetId,
-            results: [],
-            error:
-              'Impossible de charger la séquence de résultats de démonstration.',
-          });
-        }
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [compatibility.compatible, compatibility.presetId]);
-
-  const isLoadedForCurrent =
-    compatibility.compatible && loaded.presetId === compatibility.presetId;
-  const activeResults = useMemo(
-    () => (isLoadedForCurrent ? loaded.results : []),
-    [isLoadedForCurrent, loaded.results],
-  );
-  const activeKey = isLoadedForCurrent
-    ? `${compatibility.presetId}:${activeResults.length}`
-    : 'none';
-
-  const fallbackDemoSession = useMemo(
-    () =>
-      buildDemoSession(
-        activeKey,
-        compatibility.presetId,
-        activeResults,
-        demoSession.speedMs,
-        0,
-      ),
-    [activeKey, compatibility.presetId, activeResults, demoSession.speedMs],
-  );
-
-  const activeDemoSession =
-    demoSession.key === activeKey ? demoSession : fallbackDemoSession;
-
-  // Minuteur unique actif uniquement pendant la lecture locale (mode démo).
-  // Naviguer dans l'historique n'interrompt pas la réception des snapshots suivants.
-  useEffect(() => {
-    if (
-      source !== 'demo' ||
-      !isLoadedForCurrent ||
-      activeDemoSession.playbackStatus !== 'playing'
-    ) {
+    if (!visualPlaying) {
       return;
     }
 
     const timerId = window.setInterval(() => {
-      setDemoSession((prev) => {
-        const base =
-          prev.key === activeKey
-            ? prev
-            : buildDemoSession(
-                activeKey,
-                compatibility.presetId,
-                activeResults,
-                prev.speedMs,
-                0,
-              );
-        return advanceDemoSession(base, activeResults);
+      setSession((prev) => {
+        const count = prev.history.entries.length;
+        const currentIdx = getViewedIndex(prev.history);
+        if (count <= 1 || currentIdx >= count - 1) {
+          setVisualPlaying(false);
+          return prev;
+        }
+        const nextHistory = stepHistoryNext(prev.history);
+        const nextIdx = getViewedIndex(nextHistory);
+        if (nextIdx >= count - 1) {
+          setVisualPlaying(false);
+        }
+        return {
+          ...prev,
+          history: nextHistory,
+        };
       });
-    }, activeDemoSession.speedMs);
+    }, speedMs);
 
     return () => window.clearInterval(timerId);
-  }, [
-    source,
-    isLoadedForCurrent,
-    activeDemoSession.playbackStatus,
-    activeDemoSession.speedMs,
-    activeKey,
-    compatibility.presetId,
-    activeResults,
-  ]);
+  }, [visualPlaying, speedMs]);
 
-  const updateDemoSession = useCallback(
-    (updater: (current: DemoSessionState) => DemoSessionState) => {
-      setDemoSession((prev) => {
-        const base =
-          prev.key === activeKey
-            ? prev
-            : buildDemoSession(
-                activeKey,
-                compatibility.presetId,
-                activeResults,
-                prev.speedMs,
-                0,
-              );
-        return updater(base);
+  const attachStream = useCallback(
+    (
+      runId: string,
+      options: Omit<
+        SimulationStreamOptions,
+        'runId' | 'onResult' | 'onStatusChange' | 'onInvalidMessage' | 'onError'
+      >,
+    ) => {
+      if (!streamManagerRef.current) {
+        streamManagerRef.current = createSimulationStreamManager();
+      }
+      streamManagerRef.current.connect({
+        url: options.url,
+        runId,
+        eventName: options.eventName,
+        withCredentials: options.withCredentials,
+        closeOnCompleted: options.closeOnCompleted ?? true,
+        eventSourceFactory: options.eventSourceFactory,
+        onStatusChange: (status, eventRunId) => {
+          setSession((prev) => {
+            if (prev.history.runId !== eventRunId) {
+              return prev;
+            }
+            const clearError = status === 'open';
+            return {
+              ...prev,
+              streamStatus: status,
+              streamError: clearError ? null : prev.streamError,
+              streamClosedUnexpectedly: clearError
+                ? false
+                : prev.streamClosedUnexpectedly,
+            };
+          });
+        },
+        onResult: (result, eventRunId) => {
+          setSession((prev) => {
+            if (prev.history.runId !== eventRunId) {
+              return prev;
+            }
+            const nextHistory = appendSimulationResult(
+              prev.history,
+              entryFromBackendResult(result),
+              { runId: eventRunId },
+            );
+            const completed = nextHistory.isCompleted;
+            if (completed) {
+              isBackendRunningRef.current = false;
+            }
+            return {
+              ...prev,
+              streamError: null,
+              streamClosedUnexpectedly: false,
+              isBackendRunning: completed ? false : prev.isBackendRunning,
+              history: nextHistory,
+            };
+          });
+        },
+        onInvalidMessage: (errorMsg, _rawData, eventRunId) => {
+          setSession((prev) =>
+            prev.history.runId === eventRunId
+              ? {
+                  ...prev,
+                  invalidMessageCount: prev.invalidMessageCount + 1,
+                  lastInvalidMessageError: errorMsg,
+                }
+              : prev,
+          );
+        },
+        onError: (errorMsg, eventRunId, closed = false) => {
+          setSession((prev) => {
+            if (prev.history.runId !== eventRunId) {
+              return prev;
+            }
+            // Ignorer une erreur tardive si le flux est déjà terminé proprement
+            if (prev.history.isCompleted) {
+              return prev;
+            }
+            if (closed) {
+              isBackendRunningRef.current = false;
+            }
+            return {
+              ...prev,
+              streamStatus: 'error',
+              streamError: errorMsg,
+              streamClosedUnexpectedly: closed
+                ? true
+                : prev.streamClosedUnexpectedly,
+              isBackendRunning: closed ? false : prev.isBackendRunning,
+            };
+          });
+        },
       });
     },
-    [activeKey, compatibility.presetId, activeResults],
+    [],
   );
 
-  const play = useCallback(() => {
-    if (source !== 'demo') {
-      return;
-    }
-    updateDemoSession((current) => {
-      if (activeResults.length <= 1) {
-        return {
-          ...current,
-          playbackStatus: activeResults.length === 1 ? 'finished' : 'ready',
-        };
+  const launchSimulation = useCallback(
+    async (targetConfig: Config, targetPresetId: PresetId): Promise<boolean> => {
+      if (isStartingRef.current || isBackendRunningRef.current) {
+        return false;
       }
-      if (
-        current.playbackStatus === 'finished' ||
-        current.feedIndex >= activeResults.length - 1
-      ) {
-        return buildDemoSession(
-          activeKey,
-          compatibility.presetId,
-          activeResults,
-          current.speedMs,
-          current.runCounter + 1,
-          'playing',
+
+      const validationErrors = validateConfig(targetConfig);
+      if (Object.keys(validationErrors).length > 0) {
+        setStartError(
+          'Veuillez corriger les erreurs de configuration avant de lancer la simulation.',
         );
+        return false;
       }
-      return {
-        ...current,
-        playbackStatus: 'playing',
-      };
+
+      isStartingRef.current = true;
+      setIsStarting(true);
+      setStartError(null);
+      setVisualPlaying(false);
+
+      // Fermer impérativement toute connexion SSE précédente avant le POST
+      streamManagerRef.current?.disconnect();
+
+      try {
+        await startSimulation(targetConfig, { baseUrl: backendBaseUrl });
+
+        let loadedMap: MapDefinition;
+        try {
+          loadedMap = await fetchSimulationMap({ baseUrl: backendBaseUrl });
+        } catch (mapErr) {
+          const msg =
+            mapErr instanceof Error
+              ? mapErr.message
+              : 'Impossible de charger la carte depuis le backend.';
+          setStartError(msg);
+          return false;
+        }
+
+        const nextCounter = runCounterRef.current + 1;
+        runCounterRef.current = nextCounter;
+        const runId = `backend-${nextCounter}-${Date.now()}`;
+        const descriptor = resolveMapDescriptor(targetConfig.Map);
+        const scenarioLabel = resolveScenarioLabel(targetConfig, targetPresetId);
+
+        isBackendRunningRef.current = true;
+        setSession({
+          activeRun: {
+            runId,
+            map: loadedMap,
+            mapTitle: descriptor.title,
+            mapAttribution: descriptor.attribution,
+            scenarioLabel,
+          },
+          history: resetSimulationHistory(runId, 'backend', null),
+          streamStatus: 'connecting',
+          streamError: null,
+          streamClosedUnexpectedly: false,
+          isBackendRunning: true,
+          invalidMessageCount: 0,
+          lastInvalidMessageError: null,
+        });
+
+        attachStream(runId, {
+          url: getSimulationEventsUrl(backendBaseUrl),
+          closeOnCompleted: true,
+        });
+
+        return true;
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : 'Impossible de démarrer la simulation sur le backend.';
+        setStartError(msg);
+        return false;
+      } finally {
+        isStartingRef.current = false;
+        setIsStarting(false);
+      }
+    },
+    [backendBaseUrl, attachStream],
+  );
+
+  const reconnectStream = useCallback(() => {
+    const activeRun = session.activeRun;
+    if (!activeRun || session.history.isCompleted) {
+      return;
+    }
+    setSession((prev) => ({
+      ...prev,
+      streamStatus: 'connecting',
+      streamError: null,
+      streamClosedUnexpectedly: false,
+      isBackendRunning: true,
+    }));
+    isBackendRunningRef.current = true;
+    attachStream(activeRun.runId, {
+      url: getSimulationEventsUrl(backendBaseUrl),
+      closeOnCompleted: true,
     });
-  }, [source, updateDemoSession, activeKey, compatibility.presetId, activeResults]);
+  }, [session.activeRun, session.history.isCompleted, backendBaseUrl, attachStream]);
 
-  const pause = useCallback(() => {
-    if (source !== 'demo') {
-      return;
-    }
-    updateDemoSession((current) =>
-      current.playbackStatus === 'playing'
-        ? { ...current, playbackStatus: 'paused' }
-        : current,
-    );
-  }, [source, updateDemoSession]);
+  const clearStartError = useCallback(() => setStartError(null), []);
 
-  const stepNext = useCallback(() => {
-    if (source !== 'demo') {
-      return;
-    }
-    updateDemoSession((current) =>
-      advanceDemoSession(current, activeResults, {
-        forcePaused: true,
-        followLatestAfterStep: true,
-      }),
-    );
-  }, [source, updateDemoSession, activeResults]);
+  const connectBackendStream = useCallback(
+    (options: ConnectBackendStreamOptions) => {
+      const nextCounter = runCounterRef.current + 1;
+      runCounterRef.current = nextCounter;
+      const runId = options.runId ?? `backend-${nextCounter}`;
 
-  const reset = useCallback(() => {
-    if (source !== 'demo') {
-      return;
-    }
-    updateDemoSession((current) =>
-      buildDemoSession(
-        activeKey,
-        compatibility.presetId,
-        activeResults,
-        current.speedMs,
-        current.runCounter + 1,
-      ),
-    );
-  }, [source, updateDemoSession, activeKey, compatibility.presetId, activeResults]);
+      setVisualPlaying(false);
+      isBackendRunningRef.current = true;
+      setSession((prev) => ({
+        ...prev,
+        history: resetSimulationHistory(
+          runId,
+          'backend',
+          options.expectedSimulationId ?? null,
+        ),
+        streamStatus: 'connecting',
+        streamError: null,
+        streamClosedUnexpectedly: false,
+        isBackendRunning: true,
+        invalidMessageCount: 0,
+        lastInvalidMessageError: null,
+      }));
 
-  const setSpeed = useCallback(
-    (speedMs: PlaybackSpeedMs) => {
-      updateDemoSession((current) => ({ ...current, speedMs }));
+      attachStream(runId, options);
     },
-    [updateDemoSession],
+    [attachStream],
   );
 
-  const updateActiveHistory = useCallback(
-    (updater: (history: SimulationHistoryState) => SimulationHistoryState) => {
-      if (source === 'backend') {
-        setBackendSession((prev) => ({
-          ...prev,
-          history: updater(prev.history),
-        }));
-      } else {
-        updateDemoSession((current) => ({
-          ...current,
-          history: updater(current.history),
-        }));
-      }
-    },
-    [source, updateDemoSession],
-  );
-
-  const selectTick = useCallback(
-    (tick: number) => {
-      updateActiveHistory((history) => selectHistoryTick(history, tick));
-    },
-    [updateActiveHistory],
-  );
-
-  const selectIndex = useCallback(
-    (index: number) => {
-      updateActiveHistory((history) => selectHistoryIndex(history, index));
-    },
-    [updateActiveHistory],
-  );
-
-  const stepHistoryPrev = useCallback(() => {
-    updateActiveHistory(stepHistoryPrevious);
-  }, [updateActiveHistory]);
-
-  const stepHistoryForward = useCallback(() => {
-    updateActiveHistory(stepHistoryNext);
-  }, [updateActiveHistory]);
-
-  const followLatest = useCallback(() => {
-    updateActiveHistory(followLatestHistory);
-  }, [updateActiveHistory]);
+  const disconnectBackendStream = useCallback(() => {
+    streamManagerRef.current?.disconnect();
+    isBackendRunningRef.current = false;
+    setSession((prev) => ({
+      ...prev,
+      streamStatus: 'closed',
+      isBackendRunning: false,
+    }));
+  }, []);
 
   const ingestBackendResult = useCallback(
     (result: ResultatBackend, runId?: string) => {
-      setBackendSession((prev) => ({
+      setSession((prev) => ({
         ...prev,
         history: appendSimulationResult(
           prev.history,
@@ -509,123 +468,114 @@ export function useSimulationResults(
     [],
   );
 
-  const connectBackendStream = useCallback(
-    (options: ConnectBackendStreamOptions) => {
-      if (!streamManagerRef.current) {
-        streamManagerRef.current = createSimulationStreamManager();
-      }
-      const nextCounter = backendRunCounterRef.current + 1;
-      backendRunCounterRef.current = nextCounter;
-      const runId = options.runId ?? `backend-${nextCounter}`;
-
-      setSource('backend');
-      setBackendSession({
-        history: resetSimulationHistory(
-          runId,
-          'backend',
-          options.expectedSimulationId ?? null,
-        ),
-        streamStatus: 'connecting',
-        streamError: null,
-        invalidMessageCount: 0,
-        lastInvalidMessageError: null,
-      });
-
-      streamManagerRef.current.connect({
-        url: options.url,
-        runId,
-        eventName: options.eventName,
-        withCredentials: options.withCredentials,
-        closeOnCompleted: options.closeOnCompleted,
-        eventSourceFactory: options.eventSourceFactory,
-        onStatusChange: (status, eventRunId) => {
-          setBackendSession((prev) =>
-            prev.history.runId === eventRunId
-              ? { ...prev, streamStatus: status }
-              : prev,
-          );
-        },
-        onResult: (result, eventRunId) => {
-          setBackendSession((prev) => ({
-            ...prev,
-            streamError: null,
-            history: appendSimulationResult(
-              prev.history,
-              entryFromBackendResult(result),
-              { runId: eventRunId },
-            ),
-          }));
-        },
-        onInvalidMessage: (errorMsg, _rawData, eventRunId) => {
-          setBackendSession((prev) =>
-            prev.history.runId === eventRunId
-              ? {
-                  ...prev,
-                  invalidMessageCount: prev.invalidMessageCount + 1,
-                  lastInvalidMessageError: errorMsg,
-                }
-              : prev,
-          );
-        },
-        onError: (errorMsg, eventRunId) => {
-          setBackendSession((prev) =>
-            prev.history.runId === eventRunId
-              ? { ...prev, streamStatus: 'error', streamError: errorMsg }
-              : prev,
-          );
-        },
-      });
+  const updateHistory = useCallback(
+    (updater: (history: SimulationHistoryState) => SimulationHistoryState) => {
+      setSession((prev) => ({
+        ...prev,
+        history: updater(prev.history),
+      }));
     },
     [],
   );
 
-  const disconnectBackendStream = useCallback((returnToDemo = false) => {
-    streamManagerRef.current?.disconnect();
-    setBackendSession((prev) => ({
-      ...prev,
-      streamStatus: 'closed',
-    }));
-    if (returnToDemo) {
-      setSource('demo');
-    }
+  // Contrôles de visualisation locale uniquement (jamais d'action distante sur le moteur)
+  const play = useCallback(() => {
+    setSession((prev) => {
+      const count = prev.history.entries.length;
+      if (count <= 1) {
+        return prev;
+      }
+      const idx = getViewedIndex(prev.history);
+      if (idx >= count - 1) {
+        return {
+          ...prev,
+          history: selectHistoryIndex(prev.history, 0),
+        };
+      }
+      return prev;
+    });
+    setVisualPlaying(true);
   }, []);
 
-  const activeHistory =
-    source === 'backend' ? backendSession.history : activeDemoSession.history;
+  const pause = useCallback(() => {
+    setVisualPlaying(false);
+  }, []);
 
-  const currentResult = getViewedResult(activeHistory);
-  const previousResult = getPreviousResultForViewed(activeHistory);
-  const latestResult = getLatestResult(activeHistory);
-  const viewedTick = getViewedTick(activeHistory);
-  const latestTick = getLatestTick(activeHistory);
-  const viewedIndex = getViewedIndex(activeHistory);
-  const uniqueTicksCount = getUniqueTicksCount(activeHistory);
-  const executedTicksCount = getExecutedTicksCount(activeHistory);
-  const viewingLatest = isViewingLatest(activeHistory);
+  const stepNext = useCallback(() => {
+    setVisualPlaying(false);
+    updateHistory(stepHistoryNext);
+  }, [updateHistory]);
 
-  const playback: PlaybackState = {
-    currentIndex: activeDemoSession.feedIndex,
-    totalSnapshots: activeResults.length,
-    status: activeDemoSession.playbackStatus,
-    speedMs: activeDemoSession.speedMs,
-  };
+  const reset = useCallback(() => {
+    setVisualPlaying(false);
+    updateHistory((history) => selectHistoryIndex(history, 0));
+  }, [updateHistory]);
+
+  const setSpeed = useCallback((nextSpeed: PlaybackSpeedMs) => {
+    setSpeedMsState(nextSpeed);
+  }, []);
+
+  const selectTick = useCallback(
+    (tick: number) => {
+      setVisualPlaying(false);
+      updateHistory((history) => selectHistoryTick(history, tick));
+    },
+    [updateHistory],
+  );
+
+  const selectIndex = useCallback(
+    (index: number) => {
+      setVisualPlaying(false);
+      updateHistory((history) => selectHistoryIndex(history, index));
+    },
+    [updateHistory],
+  );
+
+  const stepHistoryPrev = useCallback(() => {
+    setVisualPlaying(false);
+    updateHistory(stepHistoryPrevious);
+  }, [updateHistory]);
+
+  const stepHistoryForward = useCallback(() => {
+    setVisualPlaying(false);
+    updateHistory(stepHistoryNext);
+  }, [updateHistory]);
+
+  const followLatest = useCallback(() => {
+    setVisualPlaying(false);
+    updateHistory(followLatestHistory);
+  }, [updateHistory]);
+
+  const history = session.history;
+  const currentResult = getViewedResult(history);
+  const previousResult = getPreviousResultForViewed(history);
+  const latestResult = getLatestResult(history);
+  const viewedTick = getViewedTick(history);
+  const latestTick = getLatestTick(history);
+  const viewedIndex = getViewedIndex(history);
+  const uniqueTicksCount = getUniqueTicksCount(history);
+  const executedTicksCount = getExecutedTicksCount(history);
+  const viewingLatest = isViewingLatest(history);
+
+  const visualPlaybackStatus: PlaybackStatus = visualPlaying
+    ? 'playing'
+    : uniqueTicksCount <= 1
+      ? 'ready'
+      : viewedIndex >= uniqueTicksCount - 1
+        ? 'finished'
+        : 'paused';
 
   return {
-    source,
-    compatibility,
-    loading:
-      source === 'demo'
-        ? compatibility.compatible && !isLoadedForCurrent
-        : backendSession.streamStatus === 'connecting',
-    error:
-      source === 'demo'
-        ? isLoadedForCurrent
-          ? loaded.error
-          : null
-        : backendSession.streamError,
-    streamStatus: backendSession.streamStatus,
-    invalidMessageCount: backendSession.invalidMessageCount,
-    lastInvalidMessageError: backendSession.lastInvalidMessageError,
+    source: 'backend',
+    activeRun: session.activeRun,
+    isStarting,
+    isBackendRunning: session.isBackendRunning,
+    startError,
+    streamStatus: session.streamStatus,
+    streamError: session.streamError,
+    streamClosedUnexpectedly: session.streamClosedUnexpectedly,
+    invalidMessageCount: session.invalidMessageCount,
+    lastInvalidMessageError: session.lastInvalidMessageError,
 
     currentResult,
     currentSnapshot: currentResult?.snapshot ?? null,
@@ -635,18 +585,19 @@ export function useSimulationResults(
     statistiquesVoitures: currentResult?.statistiquesVoitures ?? null,
     statistiquesStations: currentResult?.statistiquesStations ?? null,
 
-    history: activeHistory,
+    history,
     latestResult,
     viewedTick,
     latestTick,
     viewedIndex,
     uniqueTicksCount,
     executedTicksCount,
-    messagesReceived: activeHistory.messagesReceived,
+    messagesReceived: history.messagesReceived,
     isViewingLatest: viewingLatest,
-    isCompleted: activeHistory.isCompleted,
+    isCompleted: history.isCompleted,
 
-    playback,
+    visualPlaybackStatus,
+    speedMs,
     play,
     pause,
     stepNext,
@@ -659,6 +610,9 @@ export function useSimulationResults(
     stepHistoryNext: stepHistoryForward,
     followLatest,
 
+    launchSimulation,
+    reconnectStream,
+    clearStartError,
     connectBackendStream,
     disconnectBackendStream,
     ingestBackendResult,

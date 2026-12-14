@@ -5,7 +5,6 @@ import {
   parseNumberInput,
   percentToFraction,
 } from '../../utils/configConversions';
-import { hasErrorsWithPrefix } from '../../utils/validateConfig';
 import type { ConfigErrors } from '../../utils/validateConfig';
 
 interface StationsSectionProps {
@@ -23,12 +22,6 @@ export function StationsSection({
 }: StationsSectionProps) {
   const effectivePolicy: PricingPolicy =
     stations.Pricing.Policy === '' ? 'fixed' : stations.Pricing.Policy;
-
-  const hasAdvancedErrors = hasErrorsWithPrefix(errors, [
-    'Stations.Pricing.MinEurosPerKWh',
-    'Stations.Pricing.MaxEurosPerKWh',
-    'Stations.Failures',
-  ]);
 
   const updatePricing = (patch: Partial<StationsConfig['Pricing']>) => {
     onChange({
@@ -232,124 +225,119 @@ export function StationsSection({
         )}
       </div>
 
-      <details className="config-details" open={hasAdvancedErrors || undefined}>
-        <summary>
-          <span>Bornes de prix et pannes des bornes</span>
-          {hasAdvancedErrors && (
-            <span className="summary-error-badge">Erreurs à corriger</span>
-          )}
-        </summary>
+      <div className="config-subblock">
+        <h4 className="config-subblock-title">
+          Bornes de prix et pannes des bornes
+        </h4>
 
-        <div className="config-details-body">
-          <div className="config-grid">
-            <div className="config-field">
-              <label htmlFor="cfg-pricing-min">Prix minimum (€/kWh)</label>
-              <input
-                id="cfg-pricing-min"
-                type="number"
-                step="0.01"
-                value={formatNumberInput(stations.Pricing.MinEurosPerKWh)}
-                aria-invalid={Boolean(
-                  errors['Stations.Pricing.MinEurosPerKWh'],
-                )}
-                onChange={(e) =>
-                  updatePricing({
-                    MinEurosPerKWh: parseNumberInput(e.target.value),
-                  })
-                }
-              />
-              <span className="field-hint">
-                Compris entre 0 et le prix de recharge de base.
-              </span>
-              {errors['Stations.Pricing.MinEurosPerKWh'] && (
-                <span className="field-error" role="alert">
-                  {errors['Stations.Pricing.MinEurosPerKWh']}
-                </span>
+        <div className="config-grid">
+          <div className="config-field">
+            <label htmlFor="cfg-pricing-min">Prix minimum (€/kWh)</label>
+            <input
+              id="cfg-pricing-min"
+              type="number"
+              step="0.01"
+              value={formatNumberInput(stations.Pricing.MinEurosPerKWh)}
+              aria-invalid={Boolean(
+                errors['Stations.Pricing.MinEurosPerKWh'],
               )}
-            </div>
+              onChange={(e) =>
+                updatePricing({
+                  MinEurosPerKWh: parseNumberInput(e.target.value),
+                })
+              }
+            />
+            <span className="field-hint">
+              Compris entre 0 et le prix de recharge de base.
+            </span>
+            {errors['Stations.Pricing.MinEurosPerKWh'] && (
+              <span className="field-error" role="alert">
+                {errors['Stations.Pricing.MinEurosPerKWh']}
+              </span>
+            )}
+          </div>
 
-            <div className="config-field">
-              <label htmlFor="cfg-pricing-max">Prix maximum (€/kWh)</label>
-              <input
-                id="cfg-pricing-max"
-                type="number"
-                step="0.01"
-                value={formatNumberInput(stations.Pricing.MaxEurosPerKWh)}
-                aria-invalid={Boolean(
-                  errors['Stations.Pricing.MaxEurosPerKWh'],
-                )}
-                onChange={(e) =>
-                  updatePricing({
-                    MaxEurosPerKWh: parseNumberInput(e.target.value),
-                  })
-                }
-              />
-              <span className="field-hint">
-                0 = pas de maximum ; sinon supérieur ou égal au prix de base.
-              </span>
-              {errors['Stations.Pricing.MaxEurosPerKWh'] && (
-                <span className="field-error" role="alert">
-                  {errors['Stations.Pricing.MaxEurosPerKWh']}
-                </span>
+          <div className="config-field">
+            <label htmlFor="cfg-pricing-max">Prix maximum (€/kWh)</label>
+            <input
+              id="cfg-pricing-max"
+              type="number"
+              step="0.01"
+              value={formatNumberInput(stations.Pricing.MaxEurosPerKWh)}
+              aria-invalid={Boolean(
+                errors['Stations.Pricing.MaxEurosPerKWh'],
               )}
-            </div>
+              onChange={(e) =>
+                updatePricing({
+                  MaxEurosPerKWh: parseNumberInput(e.target.value),
+                })
+              }
+            />
+            <span className="field-hint">
+              0 = pas de maximum ; sinon supérieur ou égal au prix de base.
+            </span>
+            {errors['Stations.Pricing.MaxEurosPerKWh'] && (
+              <span className="field-error" role="alert">
+                {errors['Stations.Pricing.MaxEurosPerKWh']}
+              </span>
+            )}
+          </div>
 
-            <div className="config-field">
-              <label htmlFor="cfg-failures-rate">
-                Fréquence des pannes (pannes/borne/h)
-              </label>
-              <input
-                id="cfg-failures-rate"
-                type="number"
-                step="0.01"
-                value={formatNumberInput(stations.Failures.RatePerHour)}
-                aria-invalid={Boolean(errors['Stations.Failures.RatePerHour'])}
-                onChange={(e) =>
-                  updateFailures({
-                    RatePerHour: parseNumberInput(e.target.value),
-                  })
-                }
-              />
-              <span className="field-hint">
-                0 = jamais de panne (valeur dans [0, 60]).
+          <div className="config-field">
+            <label htmlFor="cfg-failures-rate">
+              Fréquence des pannes (pannes/borne/h)
+            </label>
+            <input
+              id="cfg-failures-rate"
+              type="number"
+              step="0.01"
+              value={formatNumberInput(stations.Failures.RatePerHour)}
+              aria-invalid={Boolean(errors['Stations.Failures.RatePerHour'])}
+              onChange={(e) =>
+                updateFailures({
+                  RatePerHour: parseNumberInput(e.target.value),
+                })
+              }
+            />
+            <span className="field-hint">
+              0 = jamais de panne (valeur dans [0, 60]).
+            </span>
+            {errors['Stations.Failures.RatePerHour'] && (
+              <span className="field-error" role="alert">
+                {errors['Stations.Failures.RatePerHour']}
               </span>
-              {errors['Stations.Failures.RatePerHour'] && (
-                <span className="field-error" role="alert">
-                  {errors['Stations.Failures.RatePerHour']}
-                </span>
-              )}
-            </div>
+            )}
+          </div>
 
-            <div className="config-field">
-              <label htmlFor="cfg-failures-repair">
-                Durée de réparation (min)
-              </label>
-              <input
-                id="cfg-failures-repair"
-                type="number"
-                step="1"
-                value={formatNumberInput(stations.Failures.RepairMinutes)}
-                aria-invalid={Boolean(
-                  errors['Stations.Failures.RepairMinutes'],
-                )}
-                onChange={(e) =>
-                  updateFailures({
-                    RepairMinutes: parseNumberInput(e.target.value),
-                  })
-                }
-              />
-              <span className="field-hint">
-                Requise (&gt; 0) lorsque la fréquence des pannes est &gt; 0.
-              </span>
-              {errors['Stations.Failures.RepairMinutes'] && (
-                <span className="field-error" role="alert">
-                  {errors['Stations.Failures.RepairMinutes']}
-                </span>
+          <div className="config-field">
+            <label htmlFor="cfg-failures-repair">
+              Durée de réparation (min)
+            </label>
+            <input
+              id="cfg-failures-repair"
+              type="number"
+              step="1"
+              value={formatNumberInput(stations.Failures.RepairMinutes)}
+              aria-invalid={Boolean(
+                errors['Stations.Failures.RepairMinutes'],
               )}
-            </div>
+              onChange={(e) =>
+                updateFailures({
+                  RepairMinutes: parseNumberInput(e.target.value),
+                })
+              }
+            />
+            <span className="field-hint">
+              Requise (&gt; 0) lorsque la fréquence des pannes est &gt; 0.
+            </span>
+            {errors['Stations.Failures.RepairMinutes'] && (
+              <span className="field-error" role="alert">
+                {errors['Stations.Failures.RepairMinutes']}
+              </span>
+            )}
           </div>
         </div>
-      </details>
+      </div>
     </section>
   );
 }
