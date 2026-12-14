@@ -21,6 +21,8 @@ export type { MapDefinition, MapEdge, MapNode } from './map';
 export type {
   BatterieExtreme,
   ResultatBackend,
+  SimulationDataSource,
+  SimulationResultEntry,
   Statistiques,
   StatistiquesCumulees,
   StatistiquesStation,

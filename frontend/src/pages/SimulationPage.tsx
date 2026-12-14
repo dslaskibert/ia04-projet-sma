@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
+import { HistoryNavigationBar } from '../components/HistoryNavigationBar';
 import { InspectorPanel } from '../components/InspectorPanel';
 import { MapPanel } from '../components/MapPanel';
 import { SimulationToolbar } from '../components/SimulationToolbar';
 import { StatsPanel } from '../components/StatsPanel';
 import { useDemoMap } from '../hooks/useDemoMap';
-import { useDemoPlayback } from '../hooks/useDemoPlayback';
+import type { SimulationResultsController } from '../hooks/useSimulationResults';
 import type { Config } from '../types';
 import { resolveSelectedAgent } from '../utils/agentInspection';
 import type { AgentSelection } from '../utils/agentInspection';
@@ -13,32 +14,53 @@ import type { PresetId } from '../utils/configPresets';
 interface SimulationPageProps {
   presetId: PresetId;
   config: Config;
+  results: SimulationResultsController;
   onResetPreset: () => void;
 }
 
 export function SimulationPage({
   presetId,
   config,
+  results,
   onResetPreset,
 }: SimulationPageProps) {
   const { descriptor, map, loading: mapLoading, error: mapError } = useDemoMap(
     config.Map,
   );
   const {
+    source,
+    streamStatus,
     compatibility,
     loading: snapshotsLoading,
     error: snapshotsError,
     currentSnapshot,
     previousSnapshot,
+    statistiques,
+    statistiquesVoitures,
+    statistiquesStations,
+    viewedTick,
+    latestTick,
+    viewedIndex,
+    uniqueTicksCount,
+    messagesReceived,
+    isViewingLatest,
+    isCompleted,
     playback,
     play,
     pause,
     stepNext,
     reset,
     setSpeed,
-  } = useDemoPlayback(presetId, config);
+    selectIndex,
+    stepHistoryPrev,
+    stepHistoryNext,
+    followLatest,
+  } = results;
 
-  const selectionContextKey = `${presetId}:${compatibility.compatible ? 'demo' : 'custom'}`;
+  const isDemoMode = source === 'demo';
+  const isResultAvailable = isDemoMode ? compatibility.compatible : true;
+
+  const selectionContextKey = `${source}:${results.history.runId}:${presetId}:${isResultAvailable ? 'ok' : 'custom'}`;
   const [selectionEntry, setSelectionEntry] = useState<{
     contextKey: string;
     selection: AgentSelection | null;
@@ -73,13 +95,11 @@ export function SimulationPage({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [selectedAgent, selectionContextKey]);
 
-  const activeSnapshot = compatibility.compatible ? currentSnapshot : null;
-  const activePreviousSnapshot = compatibility.compatible
-    ? previousSnapshot
-    : null;
+  const activeSnapshot = isResultAvailable ? currentSnapshot : null;
+  const activePreviousSnapshot = isResultAvailable ? previousSnapshot : null;
 
   const playbackAvailable =
-    compatibility.compatible &&
+    isResultAvailable &&
     !snapshotsLoading &&
     !snapshotsError &&
     activeSnapshot !== null;
@@ -87,26 +107,33 @@ export function SimulationPage({
   const resolvedSelection = resolveSelectedAgent(
     selectedAgent,
     activeSnapshot,
-    null,
-    null,
+    isResultAvailable ? statistiquesVoitures : null,
+    isResultAvailable ? statistiquesStations : null,
   );
 
-  const mapSubtitle = !compatibility.compatible
-    ? 'Configuration personnalisée · géométrie seule (sans agents)'
-    : compatibility.meta.excerptNote ?? descriptor.subtitle;
+  const mapSubtitle =
+    isDemoMode && !compatibility.compatible
+      ? 'Configuration personnalisée · géométrie seule (sans agents)'
+      : isDemoMode
+        ? (compatibility.meta.excerptNote ?? descriptor.subtitle)
+        : descriptor.subtitle;
 
   return (
     <div>
       <SimulationToolbar
+        source={source}
+        streamStatus={streamStatus}
         available={playbackAvailable}
-        tick={activeSnapshot?.simulation.tick ?? null}
+        tick={viewedTick}
+        latestTick={latestTick}
+        isViewingLatest={isViewingLatest}
         simulationStatus={activeSnapshot?.simulation.status ?? null}
         playbackStatus={playback.status}
         currentIndex={playback.currentIndex}
         totalSnapshots={playback.totalSnapshots}
         speedMs={playback.speedMs}
         unavailableReason={
-          !compatibility.compatible
+          isDemoMode && !compatibility.compatible
             ? 'Configuration personnalisée (sans démo)'
             : snapshotsLoading
               ? 'Chargement de la démonstration…'
@@ -119,7 +146,22 @@ export function SimulationPage({
         onSpeedChange={setSpeed}
       />
 
-      {!compatibility.compatible && (
+      <HistoryNavigationBar
+        available={playbackAvailable}
+        viewedTick={viewedTick}
+        latestTick={latestTick}
+        viewedIndex={viewedIndex}
+        uniqueTicksCount={uniqueTicksCount}
+        messagesReceived={messagesReceived}
+        isViewingLatest={isViewingLatest}
+        isCompleted={isCompleted}
+        onSelectIndex={selectIndex}
+        onStepPrevious={stepHistoryPrev}
+        onStepNext={stepHistoryNext}
+        onFollowLatest={followLatest}
+      />
+
+      {isDemoMode && !compatibility.compatible && (
         <div className="demo-notice-bar" role="status">
           <span>{compatibility.reason}</span>
           <button
@@ -132,7 +174,7 @@ export function SimulationPage({
         </div>
       )}
 
-      {compatibility.compatible && snapshotsError && (
+      {isResultAvailable && snapshotsError && (
         <div className="demo-notice-bar demo-notice-error" role="alert">
           <span>{snapshotsError}</span>
         </div>
@@ -161,7 +203,7 @@ export function SimulationPage({
               />
             </div>
           )}
-          <StatsPanel statistiques={null} />
+          <StatsPanel statistiques={isResultAvailable ? statistiques : null} />
           {resolvedSelection.status === 'none' && (
             <InspectorPanel
               resolved={resolvedSelection}
@@ -169,8 +211,9 @@ export function SimulationPage({
             />
           )}
           <footer className="aside-footer">
-            Mode démonstration locale · snapshots réels du moteur Go (non
-            connecté)
+            {isDemoMode
+              ? 'Mode démonstration locale · snapshots réels du moteur Go (non connecté)'
+              : 'Mode connecté · résultats reçus depuis le backend Go'}
           </footer>
         </aside>
       </main>

@@ -36,6 +36,8 @@ describe('Structure visuelle, navigation et configuration', () => {
     expect(html).toContain('Tick suivant');
     expect(html).toContain('Réinitialiser');
     expect(html).toContain('Vitesse de lecture');
+    expect(html).toContain('Historique');
+    expect(html).toContain('Dernier tick');
     expect(html).toContain('aria-label="Recentrer la carte"');
     expect(html).toContain('aria-label="Dézoomer"');
     expect(html).toContain('aria-label="Zoomer"');

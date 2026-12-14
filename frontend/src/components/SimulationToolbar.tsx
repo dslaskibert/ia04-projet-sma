@@ -1,4 +1,5 @@
-import type { SimulationStatus } from '../types';
+import type { SimulationDataSource, SimulationStatus } from '../types';
+import type { StreamConnectionStatus } from '../services/simulationStream';
 import { PLAYBACK_SPEEDS } from '../utils/snapshotPlayback';
 import type {
   PlaybackSpeedMs,
@@ -6,8 +7,12 @@ import type {
 } from '../utils/snapshotPlayback';
 
 interface SimulationToolbarProps {
+  source?: SimulationDataSource;
+  streamStatus?: StreamConnectionStatus;
   available?: boolean;
   tick?: number | null;
+  latestTick?: number | null;
+  isViewingLatest?: boolean;
   simulationStatus?: SimulationStatus | null;
   playbackStatus?: PlaybackStatus;
   currentIndex?: number;
@@ -22,11 +27,28 @@ interface SimulationToolbarProps {
 }
 
 function getStatusText(
+  source: SimulationDataSource,
+  streamStatus: StreamConnectionStatus,
   available: boolean,
   playbackStatus: PlaybackStatus,
   simulationStatus: SimulationStatus | null,
   unavailableReason: string | null,
 ): string {
+  if (source === 'backend') {
+    if (simulationStatus === 'completed') {
+      return 'Simulation backend terminée';
+    }
+    if (streamStatus === 'open') {
+      return 'Flux backend connecté';
+    }
+    if (streamStatus === 'connecting') {
+      return 'Connexion au flux backend…';
+    }
+    if (streamStatus === 'error') {
+      return unavailableReason ?? 'Erreur de connexion au backend';
+    }
+    return 'Flux backend fermé';
+  }
   if (!available) {
     return unavailableReason ?? 'Démonstration indisponible';
   }
@@ -43,8 +65,12 @@ function getStatusText(
 }
 
 export function SimulationToolbar({
+  source = 'demo',
+  streamStatus = 'idle',
   available = false,
   tick = null,
+  latestTick = null,
+  isViewingLatest = true,
   simulationStatus = null,
   playbackStatus = 'ready',
   currentIndex = 0,
@@ -57,8 +83,10 @@ export function SimulationToolbar({
   onReset,
   onSpeedChange,
 }: SimulationToolbarProps) {
-  const isPlaying = available && playbackStatus === 'playing';
+  const isDemo = source === 'demo';
+  const isPlaying = isDemo && available && playbackStatus === 'playing';
   const isAtEnd =
+    !isDemo ||
     !available ||
     totalSnapshots === 0 ||
     currentIndex >= totalSnapshots - 1 ||
@@ -67,11 +95,13 @@ export function SimulationToolbar({
   const tickText =
     tick === null
       ? 'Tick —'
-      : totalSnapshots > 0
-        ? `Tick ${tick} · ${tick} min (${currentIndex + 1}/${totalSnapshots})`
+      : !isViewingLatest && latestTick !== null
+        ? `Tick ${tick} / ${latestTick} · ${tick} min`
         : `Tick ${tick} · ${tick} min`;
 
   const statusText = getStatusText(
+    source,
+    streamStatus,
     available,
     playbackStatus,
     simulationStatus,
@@ -83,11 +113,13 @@ export function SimulationToolbar({
       <button
         type="button"
         className={isPlaying ? 'active' : undefined}
-        disabled={!available}
+        disabled={!isDemo || !available}
         title={
-          isPlaying
-            ? 'Mettre en pause la lecture locale des snapshots'
-            : 'Lancer ou reprendre la lecture locale des snapshots de démonstration'
+          !isDemo
+            ? 'La lecture est pilotée par le flux temps réel du backend'
+            : isPlaying
+              ? 'Mettre en pause la lecture locale des snapshots'
+              : 'Lancer ou reprendre la lecture locale des snapshots de démonstration'
         }
         onClick={isPlaying ? onPause : onPlay}
       >
@@ -97,7 +129,7 @@ export function SimulationToolbar({
       <button
         type="button"
         disabled={isAtEnd}
-        title="Avancer au snapshot suivant"
+        title="Avancer au snapshot suivant de la démonstration"
         onClick={onStepNext}
       >
         Tick suivant
@@ -105,8 +137,8 @@ export function SimulationToolbar({
 
       <button
         type="button"
-        disabled={!available || (currentIndex === 0 && !isPlaying)}
-        title="Revenir au premier snapshot de la démonstration"
+        disabled={!isDemo || !available || (currentIndex === 0 && !isPlaying)}
+        title="Réinitialiser l’historique et revenir au premier snapshot de la démonstration"
         onClick={onReset}
       >
         Réinitialiser
@@ -115,7 +147,7 @@ export function SimulationToolbar({
       <label className="toolbar-speed">
         <span>Vitesse de lecture</span>
         <select
-          disabled={!available}
+          disabled={!isDemo || !available}
           value={String(speedMs)}
           title="Modifier la cadence de lecture locale"
           onChange={(e) =>

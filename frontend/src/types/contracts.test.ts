@@ -50,8 +50,14 @@ describe('Contrats TypeScript IA04', () => {
     }
   });
 
-  it('aligne ResultatBackend et Statistiques sur les règles du backend Go', () => {
-    const { Snapshot, Statistiques } = minimalResultatBackend;
+  it('aligne ResultatBackend et les 51 indicateurs sur les règles du backend Go', () => {
+    const {
+      Snapshot,
+      Statistiques,
+      StatistiquesCumulees,
+      StatistiquesVoitures,
+      StatistiquesStations,
+    } = minimalResultatBackend;
     const totalParStatut =
       Statistiques.VoituresEnCirculation +
       Statistiques.VoituresVersStation +
@@ -69,6 +75,13 @@ describe('Contrats TypeScript IA04', () => {
     expect(Statistiques.StationsDisponibles).toBe(1);
     expect(Statistiques.StationsSaturees).toBe(0);
     expect(Statistiques.TauxOccupation).toBe(0.5);
+
+    expect(StatistiquesCumulees.NombreTicksExecutes).toBe(
+      Snapshot.simulation.tick,
+    );
+    expect(StatistiquesCumulees.DureeSimulee).toBe(Snapshot.simulation.tick);
+    expect(StatistiquesVoitures).toHaveLength(Snapshot.cars.length);
+    expect(StatistiquesStations).toHaveLength(Snapshot.stations.length);
   });
 
   it('autorise un snapshot sans bloc electricity (champ omitempty en Go)', () => {

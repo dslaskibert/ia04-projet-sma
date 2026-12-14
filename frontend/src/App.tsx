@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Header } from './components/Header';
 import type { AppPage } from './components/navigationItems';
+import { useSimulationResults } from './hooks/useSimulationResults';
 import { ConfigurationPage } from './pages/ConfigurationPage';
 import { ResultsPage } from './pages/ResultsPage';
 import { SimulationPage } from './pages/SimulationPage';
@@ -25,6 +26,7 @@ export function App({
   const [config, setConfig] = useState<Config>(() =>
     createConfigFromPreset(initialPresetId),
   );
+  const results = useSimulationResults(presetId, config);
 
   const handleSelectPreset = (nextPresetId: PresetId) => {
     setPresetId(nextPresetId);
@@ -51,6 +53,7 @@ export function App({
         <SimulationPage
           presetId={presetId}
           config={config}
+          results={results}
           onResetPreset={handleResetPreset}
         />
       )}

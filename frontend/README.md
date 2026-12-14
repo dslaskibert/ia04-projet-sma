@@ -2,7 +2,7 @@
 
 Interface web React + TypeScript pour le projet multi-agents **IA04** (UTC), destinée à visualiser et piloter la simulation Go d'un réseau urbain de bornes de recharge.
 
-> État actuel (**étape 06 — inspection individuelle des agents**) : rendu Canvas 2D interactif des véhicules et stations (survol, curseur, surbrillance, sélection au clic ou au toucher, distinction clic/glisser), panneaux d'inspection détaillés des véhicules et stations synchronisés en continu lors de la lecture locale, et contrats TypeScript préparés pour les 51 indicateurs du backend (`Statistiques`, `StatistiquesCumulees`, `StatistiquesVoiture`, `StatistiquesStation`). Aucune communication HTTP/SSE ni recalcul des statistiques backend n'est implémenté.
+> État actuel (**étape 07 — réception et gestion des snapshots**) : architecture unifiée alimentée indifféremment par les démonstrations locales (snapshots réels du moteur Go) et par les futurs résultats `ResultatBackend` du serveur Go, stockage ordonné de l'historique sans duplication des ticks répétés (y compris le snapshot terminal `completed`), navigation temporelle intégrée (tick précédent/suivant, curseur, retour au dernier tick sans interrompre la réception), et couche de service SSE (`src/services/simulationStream.ts`) paramétrable et validée par tests contrôlés. Aucun endpoint HTTP/SSE définitif n'est codé en dur tant que le serveur backend Go n'est pas finalisé (étape 10).
 
 ## Technologies utilisées
 
@@ -76,6 +76,7 @@ frontend/
     │   ├── config/               # Sections du formulaire de configuration (général, carte, véhicules, stations, réseau, tableau d'info)
     │   ├── CarInspector.tsx      # Panneau d'inspection individuelle d'un véhicule
     │   ├── Header.tsx            # En-tête et identification du projet
+    │   ├── HistoryNavigationBar.tsx # Barre de navigation temporelle dans l'historique des ticks
     │   ├── InspectorPanel.tsx    # Orchestration de l'inspection (véhicule, station, état absent)
     │   ├── Legend.tsx            # Légende des 6 états des véhicules
     │   ├── MapCanvas.tsx         # Composant Canvas 2D réutilisable (zoom, pan, survol, sélection)
@@ -90,12 +91,15 @@ frontend/
     │   ├── SimulationPage.tsx    # Page Simulation
     │   ├── ConfigurationPage.tsx # Page Configuration (formulaire complet et validation locale)
     │   └── ResultsPage.tsx       # Page Résultats (structure réservée étape 09)
+    ├── services/
+    │   └── simulationStream.ts   # Service SSE paramétrable (EventSource, validation JSON ResultatBackend, isolation)
     ├── utils/
     │   ├── agentInspection.ts    # Sélection, résolution dans les snapshots et formatage d'inspection
     │   ├── agentLayout.ts        # Positionnement visuel, associations bornes/files, orientation et hit targets
     │   ├── agentRenderer.ts      # Rendu Canvas 2D des véhicules et stations (avec survol et sélection)
     │   ├── agents.test.ts        # Tests des agents, associations, lecture et compatibilité
     │   ├── inspection.test.tsx   # Tests de détection, clic/glisser, inspection et statistiques backend
+    │   ├── reception.test.tsx    # Tests d'historique, ticks répétés, navigation temporelle et service SSE
     │   ├── configPresets.ts      # Scénarios prédéfinis dérivés de configs/*.yaml
     │   ├── configConversions.ts  # Conversions pourcentages <-> fractions sans bornage silencieux
     │   ├── validateConfig.ts     # Validation locale alignée sur config/config.go
@@ -104,10 +108,11 @@ frontend/
     │   ├── mapLoader.ts          # Chargement dynamique des fixtures et générateur temporaire de grille
     │   ├── mapRenderer.ts        # Rendu Canvas 2D des voies (Path2D mis en cache)
     │   ├── map.test.ts           # Tests de géométrie, caméra, fixtures et génération de grille
-    │   └── snapshotPlayback.ts   # Chargement dynamique, compatibilité et machine d'états de lecture locale
+    │   ├── simulationHistory.ts  # Historique ordonné, déduplication des ticks répétés et navigation temporelle
+    │   └── snapshotPlayback.ts   # Chargement dynamique, compatibilité et utilitaires de démonstration locale
     ├── hooks/
     │   ├── useDemoMap.ts         # Chargement à la demande et mise en cache des cartes de démonstration
-    │   └── useDemoPlayback.ts    # Chargement à la demande et lecture locale des snapshots de démonstration
+    │   └── useSimulationResults.ts # Hook unifié (démonstration locale + flux backend SSE + historique partagé)
     ├── mocks/
     │   ├── contracts.fixture.ts  # Fixtures statiques de développement et de test
     │   ├── maps/                 # Fixtures MapDefinition réelles exportées depuis cmd/simulation
@@ -127,8 +132,6 @@ frontend/
     ├── App.test.tsx              # Tests de structure visuelle et de navigation
     └── main.tsx                  # Point de montage React
 ```
-
-Le dossier additionnel `services/` sera créé lors de l'étape d'intégration HTTP/SSE.
 
 ## Origine et régénération des fixtures cartographiques
 
@@ -159,26 +162,27 @@ Les types TypeScript sont directement dérivés des structures Go existantes dan
   - `MapDefinition` reste séparé de `SimulationSnapshot`, conformément au contrat : la géométrie est chargée indépendamment des snapshots périodiques.
   - Les coordonnées de `MapNode` (`x`, `y`) sont exprimées en mètres dans le référentiel local de la carte (`GridMap` ou projection équirectangulaire pour `CompiegneMap`).
   - Les longueurs d'arêtes (`MapEdge.lengthKm`) et distances (`CarState.distanceKm`) sont en kilomètres ; les énergies en `kWh` ; les puissances en `kW` ; les prix en `€/kWh` ; les durées en minutes simulées (1 tick = 1 minute).
-- **Statistiques et sortie backend** : `backend/snapshots.go` et `backend/statistiques.go` (branche `feat/backend`).
-  - Les statistiques exposées par `Statistiques` correspondent exactement à celles implémentées côté Go, sans indicateur inventé.
+- **Statistiques et sortie backend** : `backend/snapshots.go`, `backend/statistiques.go`, `backend/statistiques_cumulees.go`, `backend/statistiques_voitures.go` et `backend/statistiques_stations.go` (branche `feat/backend`).
+  - Les 51 indicateurs répartis dans `ResultatBackend` (`Statistiques`, `StatistiquesCumulees`, `StatistiquesVoitures`, `StatistiquesStations`) correspondent exactement aux structures Go, sans indicateur inventé.
 - **Configuration** : `config/config.go` et scénarios de référence dans `configs/` (`minimal.yaml`, `experience.yaml`, `compiegne_large.yaml`).
 
 ## Points en attente pour la sérialisation et l'intégration future
 
-Plusieurs décisions techniques devront être confirmées avec le backend Go avant l'intégration HTTP/SSE (étapes 03, 07 et 10) :
+Plusieurs décisions techniques devront être confirmées avec le backend Go avant l'intégration complète du cycle de simulation (étape 10) :
 
-1. **Absence de tags `json` sur `ResultatBackend`, `Statistiques` et `BatterieExtreme` (`backend/*.go`)** :
-   - Sans tags `json:"..."`, `encoding/json` en Go sérialise les champs en **PascalCase** (`Snapshot`, `Statistiques`, `NombreVoitures`, etc.).
-   - Les types TypeScript dans `src/types/backend.ts` reflètent ce comportement effectif. Si des tags `json` en `camelCase` sont ajoutés ultérieurement côté backend, ces interfaces devront être mises à jour conjointement.
+1. **Absence de tags `json` sur `ResultatBackend` et les structs de statistiques (`backend/*.go`)** :
+   - Sans tags `json:"..."`, `encoding/json` en Go sérialise leurs champs exportés en **PascalCase** (`Snapshot`, `Statistiques`, `StatistiquesCumulees`, `StatistiquesVoitures`, `StatistiquesStations`, `NombreVoitures`, etc.).
+   - Les types TypeScript dans `src/types/backend.ts` et le validateur `src/services/simulationStream.ts` reflètent ce comportement effectif. Si des tags `json` en `camelCase` sont ajoutés côté backend, ils devront être alignés conjointement.
 2. **Tags uniquement YAML sur `config.Config` (`config/config.go`)** :
    - `config/config.go` ne possède que des tags `yaml:"..."` en `snake_case` et aucun tag `json:"..."`.
    - En Go, `encoding/json` ne lit pas les tags YAML : une sérialisation/désérialisation JSON directe utilise les noms des champs Go (PascalCase) et ne reconnaît pas les clés `snake_case` (comme `max_ticks`).
    - Les types dans `src/types/config.ts` utilisent donc les noms de champs Go actuels et documentent en commentaire la clé YAML correspondante. Il faudra convenir d'un contrat JSON explicite (ajout de tags `json` dans `config/config.go` ou DTO dédié) avant d'envoyer une configuration par HTTP.
-3. **Endpoints HTTP et flux SSE non encore implémentés** :
-   - La branche `feat/backend` communique actuellement par channels Go (`Simu.Snapshots()` -> `backend.ConsommerSnapshots` -> `backend.ConsommerResultatsFrontend`).
-   - Les routes HTTP (chargement de `MapDefinition`, envoi de `Config`, démarrage/réinitialisation, flux SSE de `ResultatBackend` ou `SimulationSnapshot`) et la gestion CORS devront être définies avant l'étape 07.
+3. **Endpoints HTTP et protocole SSE à confirmer avec le backend** :
+   - La branche `feat/backend` communique actuellement par channels Go (`Simu.Snapshots()` -> `backend.ConsommerSnapshots` -> `backend.ConsommerResultatsFrontend`) et n'expose pas encore de serveur HTTP/SSE.
+   - Restent à définir côté backend : les URL des routes (démarrage/arrêt, récupération de `MapDefinition`, flux SSE), le nom d'événement SSE (`message` par défaut ou nom personnalisé), la gestion éventuelle d'identifiants de session/simulation, le format exact de fermeture de flux et la configuration CORS.
+   - Le service `src/services/simulationStream.ts` accepte donc ces paramètres de manière injectable sans coder d'URL fictive en dur.
 4. **Cas limites et divergences mineures côté moteur/backend** :
-   - `backend.ValeursBatteries` accède à `snapshot.Cars[0]` sans vérifier `len(snapshot.Cars) == 0`, alors que `config.go` autorise `cars.count == 0`.
    - `simulation/simulator.go` démarre les ticks à `1` (pas de snapshot pour le tick `0`), fige `MapVersion` à `"v1"` et `MapEdge.Directed` à `false` (même lorsque `compiegne.go` connaît les sens uniques `oneWay`).
+   - Le moteur émet un snapshot final `completed` sur le même numéro de tick que le dernier snapshot `running` ; l'historique frontend (`src/utils/simulationHistory.ts`) met à jour ce tick sans le dupliquer tout en distinguant le nombre de messages reçus du nombre de ticks uniques/exécutés.
    - `SimulationStatus` ne publie activement que `"running"` et `"completed"` (`idle`, `paused`, `stopped` sont commentés dans `api/types.go`).
    - Le calcul de `AverageTravelTimeMin` et `TotalEnergyConsumedKWh` dans `simulation/snapshot.go` diffère partiellement de la description du PDF (moyenne sur tous les véhicules ayant `TravelTimeMin > 0` plutôt que les seuls arrivés ; énergie consommée approximée par `BatteryCapacityKWh - BatteryKWh`).
