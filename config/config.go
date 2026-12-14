@@ -123,6 +123,14 @@ func Load(path string) (*Config, error) {
 	return &cfg, nil
 }
 
+// Validate vérifie une configuration reçue sans passer par un fichier YAML.
+func (c *Config) Validate() error {
+	if c.InfoBoard.Mode == "" {
+		c.InfoBoard.Mode = "perfect"
+	}
+	return c.validate()
+}
+
 // validate vérifie que la config est cohérente avant qu'elle soit passée au reste du système.
 func (c *Config) validate() error {
 	if c.MaxTicks <= 0 {

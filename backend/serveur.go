@@ -1,0 +1,226 @@
+package backend
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"sync"
+
+	"github.com/dslaskibert/ia04-projet-sma/api"
+	"github.com/dslaskibert/ia04-projet-sma/config"
+)
+
+// Serveur conserve la simulation actuellement accessible au frontend.
+type Serveur struct {
+	mu             sync.Mutex
+	simulation     *simulationHTTP
+	clientConnecte bool
+}
+
+type simulationHTTP struct {
+	mu         sync.RWMutex
+	carte      api.MapDefinition
+	resultats  []ResultatBackend
+	changement chan struct{}
+	termine    chan struct{}
+	enCours    bool
+}
+
+// NouveauServeur crée le serveur HTTP sans simulation active.
+func NouveauServeur() *Serveur {
+	return &Serveur{}
+}
+
+// Handler retourne les trois routes HTTP du backend.
+func (s *Serveur) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/simulation", s.demarrerSimulation)
+	mux.HandleFunc("GET /api/map", s.envoyerCarte)
+	mux.HandleFunc("GET /api/events", s.envoyerEvenements)
+	return avecCORS(mux)
+}
+
+func (s *Serveur) demarrerSimulation(w http.ResponseWriter, r *http.Request) {
+	var cfg config.Config
+	decodeur := json.NewDecoder(r.Body)
+	decodeur.DisallowUnknownFields()
+	if err := decodeur.Decode(&cfg); err != nil {
+		repondreErreur(w, http.StatusBadRequest, "JSON invalide: "+err.Error())
+		return
+	}
+	var supplement any
+	if err := decodeur.Decode(&supplement); err != io.EOF {
+		repondreErreur(w, http.StatusBadRequest, "JSON invalide: plusieurs valeurs reçues")
+		return
+	}
+	if err := cfg.Validate(); err != nil {
+		repondreErreur(w, http.StatusBadRequest, "configuration invalide: "+err.Error())
+		return
+	}
+	if cfg.Map.Type == "compiegne" && cfg.Map.DataPath != "data/compiegne.json" && cfg.Map.DataPath != "data/compiegne_large.json" {
+		repondreErreur(w, http.StatusBadRequest, "map.DataPath ne fait pas partie des cartes autorisées")
+		return
+	}
+
+	s.mu.Lock()
+	if s.simulation != nil && s.simulation.estEnCours() {
+		s.mu.Unlock()
+		repondreErreur(w, http.StatusConflict, "une simulation est déjà en cours")
+		return
+	}
+	simu, err := InitialiserSimulation("sim-001", &cfg)
+	if err != nil {
+		s.mu.Unlock()
+		repondreErreur(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	execution := &simulationHTTP{
+		carte:      simu.MapDefinition(),
+		resultats:  make([]ResultatBackend, 0),
+		changement: make(chan struct{}, 1),
+		termine:    make(chan struct{}),
+		enCours:    true,
+	}
+	s.simulation = execution
+	s.mu.Unlock()
+
+	resultats := make(chan ResultatBackend)
+	go ConsommerSnapshots(simu.Snapshots(), resultats)
+	go execution.consommerResultats(resultats)
+	contexte, annuler := context.WithCancel(context.Background())
+	go func() {
+		simu.Run(contexte, cfg.MaxTicks)
+		annuler()
+	}()
+
+	repondreJSON(w, http.StatusAccepted, map[string]string{"status": "started"})
+}
+
+func (s *Serveur) simulationCourante() *simulationHTTP {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.simulation
+}
+
+func (s *Serveur) envoyerCarte(w http.ResponseWriter, _ *http.Request) {
+	execution := s.simulationCourante()
+	if execution == nil {
+		repondreErreur(w, http.StatusNotFound, "aucune simulation")
+		return
+	}
+	repondreJSON(w, http.StatusOK, execution.carte)
+}
+
+func (s *Serveur) envoyerEvenements(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	execution := s.simulation
+	if execution == nil {
+		s.mu.Unlock()
+		repondreErreur(w, http.StatusNotFound, "aucune simulation")
+		return
+	}
+	if s.clientConnecte {
+		s.mu.Unlock()
+		repondreErreur(w, http.StatusConflict, "un client SSE est déjà connecté")
+		return
+	}
+	s.clientConnecte = true
+	s.mu.Unlock()
+	defer s.deconnecterClient()
+
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		repondreErreur(w, http.StatusInternalServerError, "streaming non supporté")
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+
+	index := 0
+	for {
+		resultats, terminee := execution.resultatsDepuis(index)
+		for _, resultat := range resultats {
+			donnees, err := json.Marshal(resultat)
+			if err != nil {
+				return
+			}
+			if _, err := fmt.Fprintf(w, "data: %s\n\n", donnees); err != nil {
+				return
+			}
+			index++
+			flusher.Flush()
+		}
+		if terminee && len(resultats) == 0 {
+			return
+		}
+		select {
+		case <-r.Context().Done():
+			return
+		case <-execution.changement:
+		case <-execution.termine:
+		}
+	}
+}
+
+func (e *simulationHTTP) consommerResultats(resultats <-chan ResultatBackend) {
+	for resultat := range resultats {
+		e.mu.Lock()
+		e.resultats = append(e.resultats, resultat)
+		e.mu.Unlock()
+		select {
+		case e.changement <- struct{}{}:
+		default:
+		}
+	}
+	e.mu.Lock()
+	e.enCours = false
+	close(e.termine)
+	e.mu.Unlock()
+}
+
+func (e *simulationHTTP) estEnCours() bool {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.enCours
+}
+
+func (s *Serveur) deconnecterClient() {
+	s.mu.Lock()
+	s.clientConnecte = false
+	s.mu.Unlock()
+}
+
+func (e *simulationHTTP) resultatsDepuis(index int) ([]ResultatBackend, bool) {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return append([]ResultatBackend(nil), e.resultats[index:]...), !e.enCours
+}
+
+func avecCORS(suivant http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		origine := r.Header.Get("Origin")
+		if origine == "http://localhost:5173" || origine == "http://127.0.0.1:5173" {
+			w.Header().Set("Access-Control-Allow-Origin", origine)
+			w.Header().Set("Vary", "Origin")
+		}
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		suivant.ServeHTTP(w, r)
+	})
+}
+
+func repondreJSON(w http.ResponseWriter, statut int, valeur any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(statut)
+	_ = json.NewEncoder(w).Encode(valeur)
+}
+
+func repondreErreur(w http.ResponseWriter, statut int, message string) {
+	repondreJSON(w, statut, map[string]string{"error": message})
+}
