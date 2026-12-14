@@ -1,0 +1,188 @@
+package backend_test
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/dslaskibert/ia04-projet-sma/api"
+	"github.com/dslaskibert/ia04-projet-sma/backend"
+	"github.com/dslaskibert/ia04-projet-sma/config"
+)
+
+func configurationHTTP(t *testing.T) config.Config {
+	t.Helper()
+	cfg, err := config.Load("../configs/minimal.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.MaxTicks = 2
+	cfg.Cars.Count = 0
+	cfg.Stations.Failures.RatePerHour = 0
+	return *cfg
+}
+
+func demarrerHTTP(t *testing.T, client *http.Client, url string, cfg config.Config) {
+	t.Helper()
+	donnees, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reponse, err := client.Post(url+"/api/simulation", "application/json", bytes.NewReader(donnees))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reponse.Body.Close()
+	if reponse.StatusCode != http.StatusAccepted {
+		message, _ := io.ReadAll(reponse.Body)
+		t.Fatalf("démarrage HTTP = %d: %s", reponse.StatusCode, message)
+	}
+}
+
+func lireSSE(t *testing.T, corps io.Reader) []backend.ResultatBackend {
+	t.Helper()
+	var resultats []backend.ResultatBackend
+	scanner := bufio.NewScanner(corps)
+	for scanner.Scan() {
+		if !strings.HasPrefix(scanner.Text(), "data: ") {
+			continue
+		}
+		var resultat backend.ResultatBackend
+		if err := json.Unmarshal([]byte(strings.TrimPrefix(scanner.Text(), "data: ")), &resultat); err != nil {
+			t.Fatal(err)
+		}
+		resultats = append(resultats, resultat)
+	}
+	if err := scanner.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return resultats
+}
+
+type reponseBloquee struct {
+	header    http.Header
+	commence  chan struct{}
+	debloquer chan struct{}
+	uneFois   sync.Once
+}
+
+func (r *reponseBloquee) Header() http.Header { return r.header }
+func (r *reponseBloquee) WriteHeader(_ int)   {}
+func (r *reponseBloquee) Flush()              {}
+func (r *reponseBloquee) Write(donnees []byte) (int, error) {
+	r.uneFois.Do(func() { close(r.commence) })
+	<-r.debloquer
+	return len(donnees), nil
+}
+
+func TestServeurRejetteLesConfigurationsInvalides(t *testing.T) {
+	serveur := httptest.NewServer(backend.NouveauServeur().Handler())
+	defer serveur.Close()
+
+	reponse, err := http.Post(serveur.URL+"/api/simulation", "application/json", strings.NewReader("{"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reponse.Body.Close()
+	if reponse.StatusCode != http.StatusBadRequest {
+		t.Fatalf("JSON invalide = %d", reponse.StatusCode)
+	}
+
+	cfg := configurationHTTP(t)
+	cfg.Map.Type = "compiegne"
+	cfg.Map.DataPath = "/etc/passwd"
+	cfg.Map.StationLatLons = [][2]float64{{49, 2}}
+	donnees, _ := json.Marshal(cfg)
+	reponse, err = http.Post(serveur.URL+"/api/simulation", "application/json", bytes.NewReader(donnees))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reponse.Body.Close()
+	if reponse.StatusCode != http.StatusBadRequest {
+		t.Fatalf("chemin interdit = %d", reponse.StatusCode)
+	}
+}
+
+func TestServeurTransmetCarteHistoriqueEtSnapshotTerminale(t *testing.T) {
+	serveur := httptest.NewServer(backend.NouveauServeur().Handler())
+	defer serveur.Close()
+	demarrerHTTP(t, serveur.Client(), serveur.URL, configurationHTTP(t))
+
+	reponse, err := serveur.Client().Get(serveur.URL + "/api/map")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var carte api.MapDefinition
+	if err := json.NewDecoder(reponse.Body).Decode(&carte); err != nil {
+		t.Fatal(err)
+	}
+	reponse.Body.Close()
+	if len(carte.Nodes) == 0 || len(carte.Edges) == 0 {
+		t.Fatalf("carte incomplète: %+v", carte)
+	}
+
+	reponse, err = serveur.Client().Get(serveur.URL + "/api/events")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reponse.Body.Close()
+	if reponse.Header.Get("Content-Type") != "text/event-stream" {
+		t.Fatalf("Content-Type = %q", reponse.Header.Get("Content-Type"))
+	}
+	resultats := lireSSE(t, reponse.Body)
+	if len(resultats) != 3 {
+		t.Fatalf("messages SSE = %d, attendus 3", len(resultats))
+	}
+	if resultats[0].Snapshot.Simulation.Tick != 1 || resultats[1].Snapshot.Simulation.Tick != 2 {
+		t.Fatalf("ticks = %d, %d", resultats[0].Snapshot.Simulation.Tick, resultats[1].Snapshot.Simulation.Tick)
+	}
+	final := resultats[2]
+	if final.Snapshot.Simulation.Tick != 2 || final.Snapshot.Simulation.Status != api.StatusCompleted {
+		t.Fatalf("snapshot terminal = %+v", final.Snapshot.Simulation)
+	}
+	if final.StatistiquesVoitures == nil || final.StatistiquesStations == nil {
+		t.Fatal("les quatre groupes statistiques doivent être sérialisés")
+	}
+}
+
+func TestServeurRetransmetToutLHistoriqueApresReconnexion(t *testing.T) {
+	handler := backend.NouveauServeur().Handler()
+	serveur := httptest.NewServer(handler)
+	defer serveur.Close()
+	demarrerHTTP(t, serveur.Client(), serveur.URL, configurationHTTP(t))
+
+	for connexion := 1; connexion <= 2; connexion++ {
+		reponse, err := serveur.Client().Get(serveur.URL + "/api/events")
+		if err != nil {
+			t.Fatal(err)
+		}
+		resultats := lireSSE(t, reponse.Body)
+		reponse.Body.Close()
+		if len(resultats) != 3 {
+			t.Fatalf("connexion %d: messages = %d, attendus 3", connexion, len(resultats))
+		}
+	}
+
+	premier := &reponseBloquee{header: make(http.Header), commence: make(chan struct{}), debloquer: make(chan struct{})}
+	premierTermine := make(chan struct{})
+	go func() {
+		handler.ServeHTTP(premier, httptest.NewRequest(http.MethodGet, "/api/events", nil))
+		close(premierTermine)
+	}()
+	<-premier.commence
+	second := httptest.NewRecorder()
+	handler.ServeHTTP(second, httptest.NewRequest(http.MethodGet, "/api/events", nil))
+	if second.Code != http.StatusConflict {
+		t.Fatalf("seconde connexion SSE = %d, attendu 409", second.Code)
+	}
+	close(premier.debloquer)
+	<-premierTermine
+
+	demarrerHTTP(t, serveur.Client(), serveur.URL, configurationHTTP(t))
+}
