@@ -1,0 +1,16 @@
+@font-face {
+  font-family: 'GitLab Sans';
+  src: url('../assets/fonts/gitlab-sans/GitLabSans.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'GitLab Sans';
+  src: url('../assets/fonts/gitlab-sans/GitLabSans-Italic.woff2')
+    format('woff2');
+  font-weight: 100 900;
+  font-style: italic;
+  font-display: swap;
+}

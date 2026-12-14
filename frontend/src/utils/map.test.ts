@@ -1,0 +1,257 @@
+import { describe, expect, it } from 'vitest';
+import type { MapDefinition } from '../types';
+import {
+  canvasToWorld,
+  clampZoom,
+  computeBaseScale,
+  computeMapBounds,
+  createFittedCamera,
+  indexMapDefinition,
+  MAX_ZOOM,
+  MIN_ZOOM,
+  panCameraByScreenDelta,
+  worldToCanvas,
+  zoomCameraAtPoint,
+} from './mapGeometry';
+import {
+  buildGridMapDefinition,
+  loadDemoMapDefinition,
+  resolveMapDescriptor,
+} from './mapLoader';
+import { computeRoadStrokeMetrics } from './mapRenderer';
+
+describe('Géométrie cartographique et transformations de coordonnées', () => {
+  it('calcule correctement les limites spatiales avec coordonnées négatives', () => {
+    const bounds = computeMapBounds([
+      { id: 'node-0', x: -1200, y: -500 },
+      { id: 'node-1', x: 800, y: 300 },
+      { id: 'node-2', x: 0, y: 1100 },
+    ]);
+
+    expect(bounds).toEqual({
+      minX: -1200,
+      maxX: 800,
+      minY: -500,
+      maxY: 1100,
+      width: 2000,
+      height: 1600,
+      centerX: -200,
+      centerY: 300,
+    });
+  });
+
+  it('gère les cartes vides ou dégénérées sans produire NaN ni Infinity', () => {
+    expect(computeMapBounds([])).toBeNull();
+    expect(computeBaseScale(null, { width: 800, height: 600 })).toBe(1);
+
+    const singleNodeBounds = computeMapBounds([{ id: 'node-0', x: -42, y: 17 }]);
+    expect(singleNodeBounds).toEqual({
+      minX: -42,
+      maxX: -42,
+      minY: 17,
+      maxY: 17,
+      width: 0,
+      height: 0,
+      centerX: -42,
+      centerY: 17,
+    });
+    const singleScale = computeBaseScale(singleNodeBounds, {
+      width: 800,
+      height: 600,
+    });
+    expect(Number.isFinite(singleScale)).toBe(true);
+    expect(singleScale).toBeGreaterThan(0);
+
+    // Ligne horizontale (hauteur nulle)
+    const lineBounds = computeMapBounds([
+      { id: 'node-0', x: 0, y: 10 },
+      { id: 'node-1', x: 400, y: 10 },
+    ]);
+    const lineScale = computeBaseScale(lineBounds, { width: 488, height: 300 }, 44);
+    expect(lineScale).toBeCloseTo(1, 5);
+  });
+
+  it('préserve le rapport d’aspect et effectue une conversion monde <-> Canvas réversible', () => {
+    const bounds = computeMapBounds([
+      { id: 'n0', x: -500, y: -250 },
+      { id: 'n1', x: 500, y: 250 },
+    ]);
+    const viewport = { width: 1000, height: 600 };
+    const baseScale = computeBaseScale(bounds, viewport, 50);
+    const camera = createFittedCamera(bounds);
+
+    // Le centre du monde se projette exactement au centre du Canvas
+    const centerScreen = worldToCanvas({ x: 0, y: 0 }, camera, baseScale, viewport);
+    expect(centerScreen.x).toBeCloseTo(500, 6);
+    expect(centerScreen.y).toBeCloseTo(300, 6);
+
+    // Un déplacement égal en X et Y dans le monde produit la même distance en pixels (proportion 1:1)
+    const pA = worldToCanvas({ x: 0, y: 0 }, camera, baseScale, viewport);
+    const pX = worldToCanvas({ x: 100, y: 0 }, camera, baseScale, viewport);
+    const pY = worldToCanvas({ x: 0, y: 100 }, camera, baseScale, viewport);
+    expect(Math.abs(pX.x - pA.x)).toBeCloseTo(Math.abs(pY.y - pA.y), 6);
+    // Axe Y inversé : nord (Y+) vers le haut du Canvas (y écran plus petit)
+    expect(pY.y).toBeLessThan(pA.y);
+
+    // Round-trip monde -> Canvas -> monde
+    const original = { x: -312.75, y: 184.5 };
+    const screen = worldToCanvas(original, camera, baseScale, viewport);
+    const restored = canvasToWorld(screen, camera, baseScale, viewport);
+    expect(restored.x).toBeCloseTo(original.x, 6);
+    expect(restored.y).toBeCloseTo(original.y, 6);
+  });
+
+  it('respecte les limites de zoom et conserve le point sous le curseur lors du zoom', () => {
+    expect(clampZoom(0.01)).toBe(MIN_ZOOM);
+    expect(clampZoom(999)).toBe(MAX_ZOOM);
+    expect(clampZoom(Number.NaN)).toBe(1);
+
+    const viewport = { width: 800, height: 600 };
+    const baseScale = 0.5;
+    const camera = { centerX: 100, centerY: -50, zoom: 1 };
+    const cursor = { x: 250, y: 180 };
+
+    const worldBefore = canvasToWorld(cursor, camera, baseScale, viewport);
+    const zoomed = zoomCameraAtPoint(camera, 2.5, cursor, baseScale, viewport);
+    const worldAfter = canvasToWorld(cursor, zoomed, baseScale, viewport);
+
+    expect(zoomed.zoom).toBe(2.5);
+    expect(worldAfter.x).toBeCloseTo(worldBefore.x, 6);
+    expect(worldAfter.y).toBeCloseTo(worldBefore.y, 6);
+
+    const panned = panCameraByScreenDelta(zoomed, 50, -25, baseScale);
+    expect(panned.centerX).toBeLessThan(zoomed.centerX);
+    expect(panned.centerY).toBeLessThan(zoomed.centerY);
+  });
+
+  it('indexe les nœuds et détecte les arêtes dont un identifiant est absent', () => {
+    const map: MapDefinition = {
+      version: 'v1',
+      nodes: [
+        { id: 'node-0', x: 0, y: 0 },
+        { id: 'node-1', x: 100, y: 0 },
+      ],
+      edges: [
+        {
+          id: 'edge-0',
+          fromNodeId: 'node-0',
+          toNodeId: 'node-1',
+          lengthKm: 0.1,
+          directed: false,
+        },
+        {
+          id: 'edge-invalid',
+          fromNodeId: 'node-0',
+          toNodeId: 'node-999',
+          lengthKm: 0.1,
+          directed: false,
+        },
+      ],
+    };
+
+    const indexed = indexMapDefinition(map);
+    expect(indexed.nodeById.size).toBe(2);
+    expect(indexed.edges).toHaveLength(1);
+    expect(indexed.unresolvedEdges).toBe(1);
+    expect(indexed.edges[0].from.id).toBe('node-0');
+    expect(indexed.edges[0].to.id).toBe('node-1');
+
+    const metrics = computeRoadStrokeMetrics(indexed, 0.5);
+    expect(metrics.casingWidthPx).toBeGreaterThan(metrics.innerWidthPx);
+  });
+});
+
+describe('Fixtures cartographiques réelles et génération de grille', () => {
+  it('reproduit exactement minimal.map.json exporté par le moteur Go', async () => {
+    const fixture = await loadDemoMapDefinition({
+      Type: 'grid',
+      Width: 10,
+      Height: 5,
+      NodeSpacingM: 100,
+    });
+    const generated = buildGridMapDefinition(10, 5, 100);
+
+    expect(fixture.nodes).toHaveLength(50);
+    expect(fixture.edges).toHaveLength(85);
+    expect(generated).toEqual(fixture);
+  });
+
+  it('génère une grille personnalisée valide et traite les dimensions invalides', () => {
+    const custom = buildGridMapDefinition(4, 3, 50);
+    expect(custom.nodes).toHaveLength(12);
+    expect(custom.edges).toHaveLength(17);
+    expect(custom.nodes[0]).toEqual({ id: 'node-0', x: 0, y: 0 });
+    expect(custom.nodes[11]).toEqual({ id: 'node-11', x: 150, y: 100 });
+    expect(custom.edges[0].lengthKm).toBe(0.05);
+
+    const invalid = buildGridMapDefinition(0, 5, 100);
+    expect(invalid.nodes).toEqual([]);
+    expect(invalid.edges).toEqual([]);
+  });
+
+  it('valide structurellement les fixtures réelles de Compiègne (centre et grande carte)', async () => {
+    const center = await loadDemoMapDefinition({
+      Type: 'compiegne',
+      DataPath: 'data/compiegne.json',
+    });
+    const indexedCenter = indexMapDefinition(center);
+    expect(center.version).toBe('v1');
+    expect(center.nodes.length).toBe(2111);
+    expect(center.edges.length).toBe(2270);
+    expect(indexedCenter.unresolvedEdges).toBe(0);
+    expect(indexedCenter.bounds).not.toBeNull();
+    expect(indexedCenter.bounds!.minX).toBeLessThan(0);
+    expect(indexedCenter.bounds!.maxX).toBeGreaterThan(0);
+
+    const large = await loadDemoMapDefinition({
+      Type: 'compiegne',
+      DataPath: 'data/compiegne_large.json',
+    });
+    const indexedLarge = indexMapDefinition(large);
+    expect(large.version).toBe('v1');
+    expect(large.nodes.length).toBe(10692);
+    expect(large.edges.length).toBe(11543);
+    expect(indexedLarge.unresolvedEdges).toBe(0);
+    expect(indexedLarge.bounds).not.toBeNull();
+    expect(indexedLarge.bounds!.width).toBeGreaterThan(10000);
+  });
+
+  it('distingue les cartes indépendamment de mapVersion', () => {
+    const gridDesc = resolveMapDescriptor({
+      Type: 'grid',
+      Width: 10,
+      Height: 5,
+      NodeSpacingM: 100,
+    });
+    const customGridDesc = resolveMapDescriptor({
+      Type: 'grid',
+      Width: 6,
+      Height: 4,
+      NodeSpacingM: 200,
+    });
+    const centerDesc = resolveMapDescriptor({
+      Type: 'compiegne',
+      DataPath: 'data/compiegne.json',
+    });
+    const largeDesc = resolveMapDescriptor({
+      Type: 'compiegne',
+      DataPath: 'data/compiegne_large.json',
+    });
+
+    const keys = new Set([
+      gridDesc.key,
+      customGridDesc.key,
+      centerDesc.key,
+      largeDesc.key,
+    ]);
+    expect(keys.size).toBe(4);
+    expect(gridDesc.attribution).toBeUndefined();
+    expect(customGridDesc.attribution).toBeUndefined();
+    expect(centerDesc.attribution?.url).toBe(
+      'https://www.openstreetmap.org/copyright',
+    );
+    expect(largeDesc.attribution?.url).toBe(
+      'https://www.openstreetmap.org/copyright',
+    );
+  });
+});

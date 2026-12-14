@@ -1,0 +1,15 @@
+# Dépendances
+node_modules/
+
+# Fichiers générés
+dist/
+dist-ssr/
+coverage/
+*.tsbuildinfo
+
+# Logs et fichiers temporaires
+logs/
+*.log
+npm-debug.log*
+*.local
+.DS_Store
