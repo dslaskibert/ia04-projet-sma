@@ -3,10 +3,16 @@ import {
   CAR_STATUS_LABELS,
   CAR_STRATEGY_LABELS,
   computeBatteryPercent,
-  formatDecimalFr,
   formatOptionalId,
 } from '../utils/agentInspection';
 import { CAR_STATUS_COLORS } from '../utils/agentRenderer';
+import {
+  formatIntegerFr,
+  formatKm,
+  formatKWh,
+  formatMinutes,
+  UNAVAILABLE_LABEL,
+} from '../utils/statsFormatting';
 
 interface CarInspectorProps {
   car: CarState;
@@ -15,16 +21,19 @@ interface CarInspectorProps {
   onClose: () => void;
 }
 
-const UNAVAILABLE_LABEL = 'Indisponible';
-
 export function CarInspector({
   car,
   stats = null,
   onSelectStation,
   onClose,
 }: CarInspectorProps) {
+  const batteryCurrentKWh = stats ? stats.BatterieActuelle : car.batteryKWh;
+  const distanceKm = stats ? stats.DistanceParcourue : car.distanceKm;
+  const waitingTimeMin = stats ? stats.TempsAttente : car.waitingTimeMin;
+  const chargingTimeMin = stats ? stats.TempsCharge : car.chargingTimeMin;
+
   const batteryPercent = computeBatteryPercent(
-    car.batteryKWh,
+    batteryCurrentKWh,
     car.batteryCapacityKWh,
   );
   const statusColor = CAR_STATUS_COLORS[car.status] ?? CAR_STATUS_COLORS.moving;
@@ -107,11 +116,11 @@ export function CarInspector({
         </div>
         <div className="metric-row">
           <span>Batterie actuelle</span>
-          <b>{formatDecimalFr(car.batteryKWh, 1)} kWh</b>
+          <b>{formatKWh(batteryCurrentKWh, 1)}</b>
         </div>
         <div className="metric-row">
           <span>Capacité maximale</span>
-          <b>{formatDecimalFr(car.batteryCapacityKWh, 1)} kWh</b>
+          <b>{formatKWh(car.batteryCapacityKWh, 1)}</b>
         </div>
       </div>
 
@@ -143,7 +152,7 @@ export function CarInspector({
         </div>
         <div className="metric-row">
           <span>Changements de station</span>
-          <b>{car.stationChanges}</b>
+          <b>{formatIntegerFr(car.stationChanges)}</b>
         </div>
       </div>
 
@@ -151,19 +160,19 @@ export function CarInspector({
         <h4>Temps et distance</h4>
         <div className="metric-row">
           <span>Distance parcourue</span>
-          <b>{formatDecimalFr(car.distanceKm, 2)} km</b>
+          <b>{formatKm(distanceKm, 2)}</b>
         </div>
         <div className="metric-row">
           <span>Temps en circulation</span>
-          <b>{car.travelTimeMin} min</b>
+          <b>{formatMinutes(car.travelTimeMin)}</b>
         </div>
         <div className="metric-row">
           <span>Temps d’attente</span>
-          <b>{car.waitingTimeMin} min</b>
+          <b>{formatMinutes(waitingTimeMin)}</b>
         </div>
         <div className="metric-row">
           <span>Temps de charge</span>
-          <b>{car.chargingTimeMin} min</b>
+          <b>{formatMinutes(chargingTimeMin)}</b>
         </div>
       </div>
 
@@ -172,28 +181,27 @@ export function CarInspector({
         <div className="metric-row">
           <span>Batterie minimale</span>
           <b className={stats ? undefined : 'metric-unavailable'}>
-            {stats
-              ? `${formatDecimalFr(stats.BatterieMinimum, 1)} kWh`
-              : UNAVAILABLE_LABEL}
+            {stats ? formatKWh(stats.BatterieMinimum, 1) : UNAVAILABLE_LABEL}
           </b>
         </div>
         <div className="metric-row">
           <span>Batterie moyenne</span>
           <b className={stats ? undefined : 'metric-unavailable'}>
-            {stats
-              ? `${formatDecimalFr(stats.BatterieMoyenne, 1)} kWh`
-              : UNAVAILABLE_LABEL}
+            {stats ? formatKWh(stats.BatterieMoyenne, 1) : UNAVAILABLE_LABEL}
           </b>
         </div>
         <div className="metric-row">
           <span>Pannes de batterie</span>
           <b className={stats ? undefined : 'metric-unavailable'}>
-            {stats ? stats.NombrePannesBatterie : UNAVAILABLE_LABEL}
+            {stats
+              ? formatIntegerFr(stats.NombrePannesBatterie)
+              : UNAVAILABLE_LABEL}
           </b>
         </div>
         {!stats && (
           <p className="hint inspector-note">
-            Indicateurs cumulés calculés par le backend (non connecté).
+            Indicateurs cumulés calculés par le backend (indisponibles pour
+            cette séquence).
           </p>
         )}
       </div>

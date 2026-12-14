@@ -36,6 +36,7 @@ export function SimulationPage({
     currentSnapshot,
     previousSnapshot,
     statistiques,
+    statistiquesCumulees,
     statistiquesVoitures,
     statistiquesStations,
     viewedTick,
@@ -203,7 +204,15 @@ export function SimulationPage({
               />
             </div>
           )}
-          <StatsPanel statistiques={isResultAvailable ? statistiques : null} />
+          <StatsPanel
+            statistiques={isResultAvailable ? statistiques : null}
+            statistiquesCumulees={
+              isResultAvailable ? statistiquesCumulees : null
+            }
+            onSelectCar={(carId) =>
+              setSelectedAgent({ kind: 'car', id: carId })
+            }
+          />
           {resolvedSelection.status === 'none' && (
             <InspectorPanel
               resolved={resolvedSelection}
@@ -212,7 +221,7 @@ export function SimulationPage({
           )}
           <footer className="aside-footer">
             {isDemoMode
-              ? 'Mode démonstration locale · snapshots réels du moteur Go (non connecté)'
+              ? 'Mode démonstration locale · résultats réels du moteur et du backend Go (hors ligne)'
               : 'Mode connecté · résultats reçus depuis le backend Go'}
           </footer>
         </aside>

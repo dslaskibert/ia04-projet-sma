@@ -1,10 +1,19 @@
 import type { StationState, StatistiquesStation } from '../types';
 import {
-  formatDecimalFr,
   PUMP_STATUS_LABELS,
   STATION_STATUS_LABELS,
 } from '../utils/agentInspection';
 import { PUMP_STATUS_COLORS } from '../utils/agentRenderer';
+import {
+  formatDecimalFr,
+  formatEuros,
+  formatIntegerFr,
+  formatKWh,
+  formatMinutes,
+  formatPercentFromRatio,
+  formatPricePerKWh,
+  UNAVAILABLE_LABEL,
+} from '../utils/statsFormatting';
 
 interface StationInspectorProps {
   station: StationState;
@@ -13,8 +22,6 @@ interface StationInspectorProps {
   onClose: () => void;
 }
 
-const UNAVAILABLE_LABEL = 'Indisponible';
-
 export function StationInspector({
   station,
   stats = null,
@@ -22,6 +29,10 @@ export function StationInspector({
   onClose,
 }: StationInspectorProps) {
   const isOutOfService = station.status === 'out_of_service';
+  const pumpsCount = stats ? stats.NombreBornes : station.pumps.length;
+  const queueLength = stats ? stats.TailleFile : station.queueCarIds.length;
+  const servedCars = stats ? stats.NombreVoituresServies : station.servedCars;
+  const energySoldKWh = stats ? stats.EnergieFournie : station.energySoldKWh;
 
   const renderCarRef = (carId: string) => {
     if (!onSelectCar) {
@@ -79,11 +90,11 @@ export function StationInspector({
         </div>
         <div className="metric-row">
           <span>Prix actuel</span>
-          <b>{formatDecimalFr(station.pricePerKWh, 2)} €/kWh</b>
+          <b>{formatPricePerKWh(station.pricePerKWh, 2)}</b>
         </div>
         <div className="metric-row">
           <span>Nombre de bornes</span>
-          <b>{station.pumps.length}</b>
+          <b>{formatIntegerFr(pumpsCount)}</b>
         </div>
       </div>
 
@@ -124,7 +135,7 @@ export function StationInspector({
       </div>
 
       <div className="inspector-group">
-        <h4>File d’attente ({station.queueCarIds.length})</h4>
+        <h4>File d’attente ({formatIntegerFr(queueLength)})</h4>
         {station.queueCarIds.length === 0 ? (
           <p className="hint inspector-note">Aucun véhicule en attente.</p>
         ) : (
@@ -137,36 +148,50 @@ export function StationInspector({
       </div>
 
       <div className="inspector-group">
-        <h4>Activité et attente (snapshot)</h4>
+        <h4>Activité et recettes</h4>
         <div className="metric-row">
           <span>Véhicules servis</span>
-          <b>{station.servedCars}</b>
+          <b>{formatIntegerFr(servedCars)}</b>
         </div>
         <div className="metric-row">
           <span>Énergie fournie</span>
-          <b>{formatDecimalFr(station.energySoldKWh, 2)} kWh</b>
+          <b>{formatKWh(energySoldKWh, 2)}</b>
         </div>
         <div className="metric-row">
           <span>Recettes cumulées</span>
-          <b>{formatDecimalFr(station.revenue, 2)} €</b>
+          <b>{formatEuros(station.revenue, 2)}</b>
         </div>
         <div className="metric-row">
           <span>Attente cumulée</span>
-          <b>{station.totalWaitingMin} min</b>
+          <b>{formatMinutes(station.totalWaitingMin)}</b>
         </div>
         <div className="metric-row">
           <span>Attentes terminées</span>
-          <b>{station.completedWaits}</b>
+          <b>{formatIntegerFr(station.completedWaits)}</b>
         </div>
       </div>
 
       <div className="inspector-group">
         <h4>Statistiques individuelles (backend)</h4>
         <div className="metric-row">
+          <span>Bornes occupées</span>
+          <b className={stats ? undefined : 'metric-unavailable'}>
+            {stats ? formatIntegerFr(stats.BornesOccupees) : UNAVAILABLE_LABEL}
+          </b>
+        </div>
+        <div className="metric-row">
+          <span>Bornes disponibles</span>
+          <b className={stats ? undefined : 'metric-unavailable'}>
+            {stats
+              ? formatIntegerFr(stats.BornesDisponibles)
+              : UNAVAILABLE_LABEL}
+          </b>
+        </div>
+        <div className="metric-row">
           <span>Taux d’occupation</span>
           <b className={stats ? undefined : 'metric-unavailable'}>
             {stats
-              ? `${formatDecimalFr(stats.TauxOccupation * 100, 1)} %`
+              ? formatPercentFromRatio(stats.TauxOccupation, 1)
               : UNAVAILABLE_LABEL}
           </b>
         </div>
@@ -174,7 +199,7 @@ export function StationInspector({
           <span>Occupation moy. / max</span>
           <b className={stats ? undefined : 'metric-unavailable'}>
             {stats
-              ? `${formatDecimalFr(stats.TauxOccupationMoyen * 100, 1)} % / ${formatDecimalFr(stats.TauxOccupationMaximal * 100, 1)} %`
+              ? `${formatPercentFromRatio(stats.TauxOccupationMoyen, 1)} / ${formatPercentFromRatio(stats.TauxOccupationMaximal, 1)}`
               : UNAVAILABLE_LABEL}
           </b>
         </div>
@@ -182,7 +207,7 @@ export function StationInspector({
           <span>File moy. / max</span>
           <b className={stats ? undefined : 'metric-unavailable'}>
             {stats
-              ? `${formatDecimalFr(stats.TailleMoyenneFile, 1)} / ${stats.TailleMaximaleFile}`
+              ? `${formatDecimalFr(stats.TailleMoyenneFile, 1)} / ${formatIntegerFr(stats.TailleMaximaleFile)}`
               : UNAVAILABLE_LABEL}
           </b>
         </div>
@@ -190,7 +215,7 @@ export function StationInspector({
           <span>Attente moyenne</span>
           <b className={stats ? undefined : 'metric-unavailable'}>
             {stats
-              ? `${formatDecimalFr(stats.TempsMoyenAttente, 1)} min`
+              ? formatMinutes(stats.TempsMoyenAttente, 1)
               : UNAVAILABLE_LABEL}
           </b>
         </div>
@@ -198,13 +223,14 @@ export function StationInspector({
           <span>Saturation (durée / ép.)</span>
           <b className={stats ? undefined : 'metric-unavailable'}>
             {stats
-              ? `${stats.TempsTotalSaturation} min (${stats.NombreEpisodesSaturation})`
+              ? `${formatMinutes(stats.TempsTotalSaturation)} (${formatIntegerFr(stats.NombreEpisodesSaturation)})`
               : UNAVAILABLE_LABEL}
           </b>
         </div>
         {!stats && (
           <p className="hint inspector-note">
-            Indicateurs calculés par le backend (non connecté).
+            Indicateurs calculés par le backend (indisponibles pour cette
+            séquence).
           </p>
         )}
       </div>

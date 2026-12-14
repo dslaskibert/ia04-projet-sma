@@ -33,7 +33,6 @@ import {
   appendSimulationResult,
   createEmptyHistoryState,
   entryFromBackendResult,
-  entryFromDemoSnapshot,
   followLatestHistory,
   getExecutedTicksCount,
   getLatestResult,
@@ -53,7 +52,7 @@ import {
 import type { SimulationHistoryState } from '../utils/simulationHistory';
 import {
   checkDemoCompatibility,
-  loadDemoSnapshots,
+  loadDemoResults,
 } from '../utils/snapshotPlayback';
 import type {
   DemoCompatibilityResult,
@@ -64,7 +63,7 @@ import type {
 
 interface LoadedSequenceState {
   presetId: PresetId | null;
-  snapshots: SimulationSnapshot[];
+  results: ResultatBackend[];
   error: string | null;
 }
 
@@ -148,22 +147,22 @@ export interface SimulationResultsController {
 function buildDemoSession(
   key: string,
   presetId: PresetId,
-  snapshots: readonly SimulationSnapshot[],
+  results: readonly ResultatBackend[],
   speedMs: PlaybackSpeedMs,
   runCounter: number,
   initialStatus?: PlaybackStatus,
 ): DemoSessionState {
   const runId = `demo-${presetId}-${runCounter}`;
   let history = createEmptyHistoryState(runId, 'demo');
-  if (snapshots.length > 0) {
+  if (results.length > 0) {
     history = appendSimulationResult(
       history,
-      entryFromDemoSnapshot(snapshots[0]),
+      entryFromBackendResult(results[0]),
       { runId },
     );
   }
   const defaultStatus: PlaybackStatus =
-    snapshots.length <= 1 ? 'finished' : 'ready';
+    results.length <= 1 ? 'finished' : 'ready';
 
   return {
     key,
@@ -177,13 +176,13 @@ function buildDemoSession(
 
 function advanceDemoSession(
   session: DemoSessionState,
-  snapshots: readonly SimulationSnapshot[],
+  results: readonly ResultatBackend[],
   options?: { followLatestAfterStep?: boolean; forcePaused?: boolean },
 ): DemoSessionState {
-  if (snapshots.length === 0) {
+  if (results.length === 0) {
     return session;
   }
-  const lastIndex = snapshots.length - 1;
+  const lastIndex = results.length - 1;
   if (session.feedIndex >= lastIndex) {
     const nextHistory = options?.followLatestAfterStep
       ? followLatestHistory(session.history)
@@ -199,7 +198,7 @@ function advanceDemoSession(
   const nextIndex = session.feedIndex + 1;
   let nextHistory = appendSimulationResult(
     session.history,
-    entryFromDemoSnapshot(snapshots[nextIndex]),
+    entryFromBackendResult(results[nextIndex]),
     { runId: session.history.runId },
   );
   if (options?.followLatestAfterStep) {
@@ -234,7 +233,7 @@ export function useSimulationResults(
 
   const [loaded, setLoaded] = useState<LoadedSequenceState>({
     presetId: null,
-    snapshots: [],
+    results: [],
     error: null,
   });
 
@@ -269,12 +268,12 @@ export function useSimulationResults(
     }
     let cancelled = false;
 
-    loadDemoSnapshots(compatibility.presetId)
-      .then((snapshots) => {
+    loadDemoResults(compatibility.presetId)
+      .then((results) => {
         if (!cancelled) {
           setLoaded({
             presetId: compatibility.presetId,
-            snapshots,
+            results,
             error: null,
           });
         }
@@ -283,9 +282,9 @@ export function useSimulationResults(
         if (!cancelled) {
           setLoaded({
             presetId: compatibility.presetId,
-            snapshots: [],
+            results: [],
             error:
-              'Impossible de charger la séquence de snapshots de démonstration.',
+              'Impossible de charger la séquence de résultats de démonstration.',
           });
         }
       });
@@ -297,12 +296,12 @@ export function useSimulationResults(
 
   const isLoadedForCurrent =
     compatibility.compatible && loaded.presetId === compatibility.presetId;
-  const activeSnapshots = useMemo(
-    () => (isLoadedForCurrent ? loaded.snapshots : []),
-    [isLoadedForCurrent, loaded.snapshots],
+  const activeResults = useMemo(
+    () => (isLoadedForCurrent ? loaded.results : []),
+    [isLoadedForCurrent, loaded.results],
   );
   const activeKey = isLoadedForCurrent
-    ? `${compatibility.presetId}:${activeSnapshots.length}`
+    ? `${compatibility.presetId}:${activeResults.length}`
     : 'none';
 
   const fallbackDemoSession = useMemo(
@@ -310,11 +309,11 @@ export function useSimulationResults(
       buildDemoSession(
         activeKey,
         compatibility.presetId,
-        activeSnapshots,
+        activeResults,
         demoSession.speedMs,
         0,
       ),
-    [activeKey, compatibility.presetId, activeSnapshots, demoSession.speedMs],
+    [activeKey, compatibility.presetId, activeResults, demoSession.speedMs],
   );
 
   const activeDemoSession =
@@ -339,11 +338,11 @@ export function useSimulationResults(
             : buildDemoSession(
                 activeKey,
                 compatibility.presetId,
-                activeSnapshots,
+                activeResults,
                 prev.speedMs,
                 0,
               );
-        return advanceDemoSession(base, activeSnapshots);
+        return advanceDemoSession(base, activeResults);
       });
     }, activeDemoSession.speedMs);
 
@@ -355,7 +354,7 @@ export function useSimulationResults(
     activeDemoSession.speedMs,
     activeKey,
     compatibility.presetId,
-    activeSnapshots,
+    activeResults,
   ]);
 
   const updateDemoSession = useCallback(
@@ -367,14 +366,14 @@ export function useSimulationResults(
             : buildDemoSession(
                 activeKey,
                 compatibility.presetId,
-                activeSnapshots,
+                activeResults,
                 prev.speedMs,
                 0,
               );
         return updater(base);
       });
     },
-    [activeKey, compatibility.presetId, activeSnapshots],
+    [activeKey, compatibility.presetId, activeResults],
   );
 
   const play = useCallback(() => {
@@ -382,20 +381,20 @@ export function useSimulationResults(
       return;
     }
     updateDemoSession((current) => {
-      if (activeSnapshots.length <= 1) {
+      if (activeResults.length <= 1) {
         return {
           ...current,
-          playbackStatus: activeSnapshots.length === 1 ? 'finished' : 'ready',
+          playbackStatus: activeResults.length === 1 ? 'finished' : 'ready',
         };
       }
       if (
         current.playbackStatus === 'finished' ||
-        current.feedIndex >= activeSnapshots.length - 1
+        current.feedIndex >= activeResults.length - 1
       ) {
         return buildDemoSession(
           activeKey,
           compatibility.presetId,
-          activeSnapshots,
+          activeResults,
           current.speedMs,
           current.runCounter + 1,
           'playing',
@@ -406,7 +405,7 @@ export function useSimulationResults(
         playbackStatus: 'playing',
       };
     });
-  }, [source, updateDemoSession, activeKey, compatibility.presetId, activeSnapshots]);
+  }, [source, updateDemoSession, activeKey, compatibility.presetId, activeResults]);
 
   const pause = useCallback(() => {
     if (source !== 'demo') {
@@ -424,12 +423,12 @@ export function useSimulationResults(
       return;
     }
     updateDemoSession((current) =>
-      advanceDemoSession(current, activeSnapshots, {
+      advanceDemoSession(current, activeResults, {
         forcePaused: true,
         followLatestAfterStep: true,
       }),
     );
-  }, [source, updateDemoSession, activeSnapshots]);
+  }, [source, updateDemoSession, activeResults]);
 
   const reset = useCallback(() => {
     if (source !== 'demo') {
@@ -439,12 +438,12 @@ export function useSimulationResults(
       buildDemoSession(
         activeKey,
         compatibility.presetId,
-        activeSnapshots,
+        activeResults,
         current.speedMs,
         current.runCounter + 1,
       ),
     );
-  }, [source, updateDemoSession, activeKey, compatibility.presetId, activeSnapshots]);
+  }, [source, updateDemoSession, activeKey, compatibility.presetId, activeResults]);
 
   const setSpeed = useCallback(
     (speedMs: PlaybackSpeedMs) => {
@@ -606,7 +605,7 @@ export function useSimulationResults(
 
   const playback: PlaybackState = {
     currentIndex: activeDemoSession.feedIndex,
-    totalSnapshots: activeSnapshots.length,
+    totalSnapshots: activeResults.length,
     status: activeDemoSession.playbackStatus,
     speedMs: activeDemoSession.speedMs,
   };

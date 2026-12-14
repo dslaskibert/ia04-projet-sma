@@ -4,7 +4,7 @@
  * pure de lecture locale (indépendante de la source des snapshots).
  */
 
-import type { Config, SimulationSnapshot } from '../types';
+import type { Config, ResultatBackend, SimulationSnapshot } from '../types';
 import { getPresetById } from './configPresets';
 import type { PresetId } from './configPresets';
 import type { IndexedMap } from './mapGeometry';
@@ -74,7 +74,7 @@ export interface SnapshotMapCompatibility {
   missingStationNodes: number;
 }
 
-const snapshotCache = new Map<PresetId, SimulationSnapshot[]>();
+const resultsCache = new Map<PresetId, ResultatBackend[]>();
 
 function samePairs(
   a: readonly [number, number][] | null | undefined,
@@ -244,29 +244,44 @@ export function validateSnapshotMapCompatibility(
   };
 }
 
-export async function loadDemoSnapshots(
+/**
+ * Charge à la demande les résultats complets ResultatBackend pré-calculés
+ * par le backend Go (ConsommerSnapshots) pour le scénario sélectionné.
+ */
+export async function loadDemoResults(
   presetId: PresetId,
-): Promise<SimulationSnapshot[]> {
-  const cached = snapshotCache.get(presetId);
+): Promise<ResultatBackend[]> {
+  const cached = resultsCache.get(presetId);
   if (cached) {
     return cached;
   }
 
-  let loaded: SimulationSnapshot[];
+  let loaded: ResultatBackend[];
 
   if (presetId === 'experience') {
-    const mod = await import('../mocks/demos/experience.snapshots.json');
-    loaded = mod.default as SimulationSnapshot[];
+    const mod = await import('../mocks/demos/experience.results.json');
+    loaded = mod.default as ResultatBackend[];
   } else if (presetId === 'compiegne_large') {
-    const mod = await import('../mocks/demos/compiegne-large.snapshots.json');
-    loaded = mod.default as SimulationSnapshot[];
+    const mod = await import('../mocks/demos/compiegne-large.results.json');
+    loaded = mod.default as ResultatBackend[];
   } else {
-    const mod = await import('../mocks/demos/minimal.snapshots.json');
-    loaded = mod.default as SimulationSnapshot[];
+    const mod = await import('../mocks/demos/minimal.results.json');
+    loaded = mod.default as ResultatBackend[];
   }
 
-  snapshotCache.set(presetId, loaded);
+  resultsCache.set(presetId, loaded);
   return loaded;
+}
+
+/**
+ * Retourne uniquement les SimulationSnapshot extraits des résultats de démonstration
+ * (évite toute duplication de fichiers JSON dans le dépôt).
+ */
+export async function loadDemoSnapshots(
+  presetId: PresetId,
+): Promise<SimulationSnapshot[]> {
+  const results = await loadDemoResults(presetId);
+  return results.map((item) => item.Snapshot);
 }
 
 export function createInitialPlaybackState(

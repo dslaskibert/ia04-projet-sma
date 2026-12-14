@@ -377,6 +377,31 @@ select {
   margin-top: 4px;
 }
 
+.stats-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-top: 16px;
+}
+
+.stats-tab {
+  padding: 6px 10px;
+  font-size: var(--font-size-small);
+  font-weight: 600;
+  text-align: center;
+}
+
+.stats-section-caption {
+  margin: 12px 0 4px;
+}
+
+.metric-extreme-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-variant-numeric: tabular-nums;
+}
+
 .status-bar {
   height: 9px;
   background-color: var(--color-bg-bar-track);

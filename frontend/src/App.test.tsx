@@ -104,14 +104,17 @@ describe('Structure visuelle, navigation et configuration', () => {
     ]);
   });
 
-  it('affiche les valeurs du contrat Statistiques sans recalcul côté frontend lorsqu’une fixture est fournie', () => {
+  it('affiche les valeurs du contrat Statistiques au format français sans recalcul côté frontend lorsqu’une fixture est fournie', () => {
     const html = renderToStaticMarkup(
-      <StatsPanel statistiques={minimalResultatBackend.Statistiques} />,
+      <StatsPanel
+        statistiques={minimalResultatBackend.Statistiques}
+        statistiquesCumulees={minimalResultatBackend.StatistiquesCumulees}
+      />,
     );
 
-    expect(html).toContain('26.0 kWh');
-    expect(html).toContain('12.0 kWh · car-3');
-    expect(html).toContain('48.0 kWh · car-1');
-    expect(html).toContain('50.0 %');
+    expect(html).toContain('26,0 kWh');
+    expect(html).toContain('12,0 kWh · car-3');
+    expect(html).toContain('48,0 kWh · car-1');
+    expect(html).toContain('50,0 %');
   });
 });

@@ -150,6 +150,4 @@ export function formatOptionalId(value: string): string {
   return value.trim() === '' ? 'Aucune' : value;
 }
 
-export function formatDecimalFr(value: number, decimals: number): string {
-  return value.toFixed(decimals).replace('.', ',');
-}
+export { formatDecimalFr } from './statsFormatting';

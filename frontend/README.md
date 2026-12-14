@@ -2,7 +2,7 @@
 
 Interface web React + TypeScript pour le projet multi-agents **IA04** (UTC), destinée à visualiser et piloter la simulation Go d'un réseau urbain de bornes de recharge.
 
-> État actuel (**étape 07 — réception et gestion des snapshots**) : architecture unifiée alimentée indifféremment par les démonstrations locales (snapshots réels du moteur Go) et par les futurs résultats `ResultatBackend` du serveur Go, stockage ordonné de l'historique sans duplication des ticks répétés (y compris le snapshot terminal `completed`), navigation temporelle intégrée (tick précédent/suivant, curseur, retour au dernier tick sans interrompre la réception), et couche de service SSE (`src/services/simulationStream.ts`) paramétrable et validée par tests contrôlés. Aucun endpoint HTTP/SSE définitif n'est codé en dur tant que le serveur backend Go n'est pas finalisé (étape 10).
+> État actuel (**étape 08 — affichage des statistiques de simulation**) : affichage complet des 51 indicateurs calculés par le backend Go — 19 statistiques instantanées (`Statistiques`), 11 statistiques cumulées (`StatistiquesCumulees`) dans un panneau à onglets réutilisable, 7 statistiques individuelles par véhicule (`StatistiquesVoiture`) et 14 statistiques individuelles par station (`StatistiquesStation`) — synchronisés sur le tick affiché (lecture et navigation historique), avec accès direct par clic aux véhicules extrêmes de batterie et séquences de démonstration pré-traitées par `backend.ConsommerSnapshots`. Aucun recalcul statistique côté client ni connexion HTTP/SSE en direct (étape 10).
 
 ## Technologies utilisées
 
@@ -74,18 +74,20 @@ frontend/
     │   └── fonts/gitlab-sans/    # Police GitLab Sans (WOFF2 + licence OFL-1.1)
     ├── components/
     │   ├── config/               # Sections du formulaire de configuration (général, carte, véhicules, stations, réseau, tableau d'info)
-    │   ├── CarInspector.tsx      # Panneau d'inspection individuelle d'un véhicule
+    │   ├── CarInspector.tsx      # Panneau d'inspection individuelle d'un véhicule (7 indicateurs backend)
+    │   ├── CumulativeStatsSection.tsx # Section réutilisable des 11 statistiques cumulées (StatistiquesCumulees)
     │   ├── Header.tsx            # En-tête et identification du projet
     │   ├── HistoryNavigationBar.tsx # Barre de navigation temporelle dans l'historique des ticks
     │   ├── InspectorPanel.tsx    # Orchestration de l'inspection (véhicule, station, état absent)
+    │   ├── InstantaneousStatsSection.tsx # Section réutilisable des 19 statistiques instantanées (Statistiques)
     │   ├── Legend.tsx            # Légende des 6 états des véhicules
     │   ├── MapCanvas.tsx         # Composant Canvas 2D réutilisable (zoom, pan, survol, sélection)
     │   ├── MapPanel.tsx          # Panneau carte, contrôles cartographiques et légende
     │   ├── Navigation.tsx        # Navigation entre les trois pages principales
     │   ├── navigationItems.ts    # Définition des pages et entrées de navigation
     │   ├── SimulationToolbar.tsx # Barre de contrôles et informations d'exécution
-    │   ├── StationInspector.tsx  # Panneau d'inspection individuelle d'une station
-    │   ├── StatsPanel.tsx        # Panneau latéral des statistiques (contrat Statistiques)
+    │   ├── StationInspector.tsx  # Panneau d'inspection individuelle d'une station (14 indicateurs backend)
+    │   ├── StatsPanel.tsx        # Panneau latéral à onglets (Instantanées / Cumulées)
     │   └── carStatusMeta.ts      # Libellés et couleurs des statuts de véhicules
     ├── pages/
     │   ├── SimulationPage.tsx    # Page Simulation
@@ -109,14 +111,16 @@ frontend/
     │   ├── mapRenderer.ts        # Rendu Canvas 2D des voies (Path2D mis en cache)
     │   ├── map.test.ts           # Tests de géométrie, caméra, fixtures et génération de grille
     │   ├── simulationHistory.ts  # Historique ordonné, déduplication des ticks répétés et navigation temporelle
-    │   └── snapshotPlayback.ts   # Chargement dynamique, compatibilité et utilitaires de démonstration locale
+    │   ├── snapshotPlayback.ts   # Chargement dynamique des ResultatBackend de démo et compatibilité
+    │   ├── statistics.test.tsx   # Tests des 51 indicateurs, formatage français et synchronisation historique
+    │   └── statsFormatting.ts    # Formatage numérique français et unités (kWh, km, min, %, €, €/kWh)
     ├── hooks/
     │   ├── useDemoMap.ts         # Chargement à la demande et mise en cache des cartes de démonstration
     │   └── useSimulationResults.ts # Hook unifié (démonstration locale + flux backend SSE + historique partagé)
     ├── mocks/
     │   ├── contracts.fixture.ts  # Fixtures statiques de développement et de test
     │   ├── maps/                 # Fixtures MapDefinition réelles exportées depuis cmd/simulation
-    │   └── demos/                # Séquences réelles de SimulationSnapshot exportées depuis le moteur Go
+    │   └── demos/                # Séquences réelles de ResultatBackend produites par backend.ConsommerSnapshots
     ├── styles/
     │   ├── fonts.css             # Déclarations @font-face (GitLab Sans locale)
     │   ├── tokens.css            # Variables CSS (palette, typographie, dimensions V4)
@@ -139,7 +143,7 @@ Les trois fixtures stockées dans `src/mocks/maps/` (`minimal.map.json`, `compie
 
 Les données géographiques des deux cartes de Compiègne proviennent d'**OpenStreetMap** (licence **ODbL 1.0**, `© Contributeurs OpenStreetMap`, https://www.openstreetmap.org/copyright), mentionnée discrètement dans l'interface lors de l'affichage de ces deux cartes.
 
-Les séquences de snapshots dans `src/mocks/demos/` (`minimal.snapshots.json`, `experience.snapshots.json`, `compiegne-large.snapshots.json`) ont été exécutées directement par le moteur Go (`simulation.NewSimu` + `SetObserver` + snapshot final `completed`), sans modification des valeurs produites. Pour éviter de versionner plusieurs dizaines de mégaoctets, les séquences de Compiègne correspondent aux 25 premiers ticks réels (+ snapshot terminal `completed`), tout en conservant l'intégralité de la flotte et des stations des scénarios d'origine (80 véhicules / 4 stations et 150 véhicules / 8 stations).
+Les séquences de démonstration dans `src/mocks/demos/` (`minimal.results.json`, `experience.results.json`, `compiegne-large.results.json`) contiennent des résultats complets `ResultatBackend` obtenus en passant les snapshots réels du moteur Go directement dans `backend.ConsommerSnapshots` (branche `feat/backend`), sans modification des valeurs produites ni duplication des snapshots. Pour éviter de versionner plusieurs dizaines de mégaoctets, les séquences de Compiègne correspondent aux 25 premiers ticks réels (+ résultat terminal `completed`), tout en conservant l'intégralité de la flotte et des stations des scénarios d'origine (80 véhicules / 4 stations et 150 véhicules / 8 stations).
 
 Pour les régénérer depuis la racine du dépôt :
 
