@@ -19,7 +19,8 @@ describe('Structure visuelle, navigation et configuration', () => {
     expect(html).toContain('Résultats');
     expect(html).toContain('aria-current="page">Simulation<');
     expect(html).toContain('Grille régulière — 10×5');
-    expect(html).toContain('Mode démonstration · moteur non connecté');
+    expect(html).not.toContain('Mode démonstration · moteur non connecté');
+    expect(html).not.toContain('Tick —');
     expect(html).toContain('État de la simulation');
     expect(html).toContain('Agent sélectionné');
 
@@ -86,12 +87,11 @@ describe('Structure visuelle, navigation et configuration', () => {
     expect(html).not.toContain('data/compiegne.json" type="text"');
   });
 
-  it('affiche la structure réservée de la page Résultats', () => {
+  it('affiche l’état vide initial de la page Résultats avant chargement des données', () => {
     const html = renderToStaticMarkup(<App initialPage="results" />);
 
     expect(html).toContain('aria-current="page">Résultats<');
-    expect(html).toContain('Résultats par tick');
-    expect(html).toContain('Batterie moyenne (kWh)');
+    expect(html).toContain('Résultats et graphiques');
     expect(html).toContain('Aucun résultat enregistré pour le moment.');
     expect(html).not.toContain('Zone de la carte');
   });

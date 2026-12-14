@@ -29,7 +29,6 @@ export function SimulationPage({
   );
   const {
     source,
-    streamStatus,
     compatibility,
     loading: snapshotsLoading,
     error: snapshotsError,
@@ -43,9 +42,7 @@ export function SimulationPage({
     latestTick,
     viewedIndex,
     uniqueTicksCount,
-    messagesReceived,
     isViewingLatest,
-    isCompleted,
     playback,
     play,
     pause,
@@ -112,34 +109,15 @@ export function SimulationPage({
     isResultAvailable ? statistiquesStations : null,
   );
 
-  const mapSubtitle =
-    isDemoMode && !compatibility.compatible
-      ? 'Configuration personnalisée · géométrie seule (sans agents)'
-      : isDemoMode
-        ? (compatibility.meta.excerptNote ?? descriptor.subtitle)
-        : descriptor.subtitle;
-
   return (
     <div>
       <SimulationToolbar
         source={source}
-        streamStatus={streamStatus}
         available={playbackAvailable}
-        tick={viewedTick}
-        latestTick={latestTick}
-        isViewingLatest={isViewingLatest}
-        simulationStatus={activeSnapshot?.simulation.status ?? null}
         playbackStatus={playback.status}
         currentIndex={playback.currentIndex}
         totalSnapshots={playback.totalSnapshots}
         speedMs={playback.speedMs}
-        unavailableReason={
-          isDemoMode && !compatibility.compatible
-            ? 'Configuration personnalisée (sans démo)'
-            : snapshotsLoading
-              ? 'Chargement de la démonstration…'
-              : snapshotsError
-        }
         onPlay={play}
         onPause={pause}
         onStepNext={stepNext}
@@ -153,9 +131,7 @@ export function SimulationPage({
         latestTick={latestTick}
         viewedIndex={viewedIndex}
         uniqueTicksCount={uniqueTicksCount}
-        messagesReceived={messagesReceived}
         isViewingLatest={isViewingLatest}
-        isCompleted={isCompleted}
         onSelectIndex={selectIndex}
         onStepPrevious={stepHistoryPrev}
         onStepNext={stepHistoryNext}
@@ -189,7 +165,6 @@ export function SimulationPage({
           selectedAgent={selectedAgent}
           onSelectAgent={setSelectedAgent}
           title={descriptor.title}
-          subtitle={mapSubtitle}
           attribution={descriptor.attribution}
           loading={mapLoading}
           error={mapError}

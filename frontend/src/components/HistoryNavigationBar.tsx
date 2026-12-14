@@ -4,9 +4,7 @@ interface HistoryNavigationBarProps {
   latestTick: number | null;
   viewedIndex: number;
   uniqueTicksCount: number;
-  messagesReceived: number;
   isViewingLatest: boolean;
-  isCompleted: boolean;
   onSelectIndex: (index: number) => void;
   onStepPrevious: () => void;
   onStepNext: () => void;
@@ -19,9 +17,7 @@ export function HistoryNavigationBar({
   latestTick,
   viewedIndex,
   uniqueTicksCount,
-  messagesReceived,
   isViewingLatest,
-  isCompleted,
   onSelectIndex,
   onStepPrevious,
   onStepNext,
@@ -31,10 +27,6 @@ export function HistoryNavigationBar({
   const canStepPrevious = hasHistory && viewedIndex > 0;
   const canStepNext = hasHistory && viewedIndex < uniqueTicksCount - 1;
   const canScrub = hasHistory && uniqueTicksCount > 1;
-  const isInspectingPast = hasHistory && !isViewingLatest;
-
-  const tickUnit = uniqueTicksCount > 1 ? 'ticks' : 'tick';
-  const msgUnit = messagesReceived > 1 ? 'messages' : 'message';
 
   return (
     <div
@@ -95,28 +87,6 @@ export function HistoryNavigationBar({
       >
         Dernier tick
       </button>
-
-      <span className="toolbar-spacer" />
-
-      <div className="history-bar-info">
-        {!hasHistory ? (
-          <span className="history-meta">Aucun tick enregistré</span>
-        ) : isInspectingPast ? (
-          <span className="history-badge-past" role="status">
-            Consultation historique · Tick {viewedTick} / {latestTick}
-          </span>
-        ) : (
-          <span className="history-meta">
-            Dernier tick : <b>{latestTick}</b>
-            {isCompleted ? ' (terminée)' : ''}
-          </span>
-        )}
-        {hasHistory && (
-          <span className="history-counts" title="Nombre de ticks distincts enregistrés et de messages valides reçus">
-            {uniqueTicksCount} {tickUnit} · {messagesReceived} {msgUnit}
-          </span>
-        )}
-      </div>
     </div>
   );
 }

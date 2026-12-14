@@ -1,5 +1,4 @@
-import type { SimulationDataSource, SimulationStatus } from '../types';
-import type { StreamConnectionStatus } from '../services/simulationStream';
+import type { SimulationDataSource } from '../types';
 import { PLAYBACK_SPEEDS } from '../utils/snapshotPlayback';
 import type {
   PlaybackSpeedMs,
@@ -8,17 +7,11 @@ import type {
 
 interface SimulationToolbarProps {
   source?: SimulationDataSource;
-  streamStatus?: StreamConnectionStatus;
   available?: boolean;
-  tick?: number | null;
-  latestTick?: number | null;
-  isViewingLatest?: boolean;
-  simulationStatus?: SimulationStatus | null;
   playbackStatus?: PlaybackStatus;
   currentIndex?: number;
   totalSnapshots?: number;
   speedMs?: PlaybackSpeedMs;
-  unavailableReason?: string | null;
   onPlay?: () => void;
   onPause?: () => void;
   onStepNext?: () => void;
@@ -26,57 +19,13 @@ interface SimulationToolbarProps {
   onSpeedChange?: (speedMs: PlaybackSpeedMs) => void;
 }
 
-function getStatusText(
-  source: SimulationDataSource,
-  streamStatus: StreamConnectionStatus,
-  available: boolean,
-  playbackStatus: PlaybackStatus,
-  simulationStatus: SimulationStatus | null,
-  unavailableReason: string | null,
-): string {
-  if (source === 'backend') {
-    if (simulationStatus === 'completed') {
-      return 'Simulation backend terminée';
-    }
-    if (streamStatus === 'open') {
-      return 'Flux backend connecté';
-    }
-    if (streamStatus === 'connecting') {
-      return 'Connexion au flux backend…';
-    }
-    if (streamStatus === 'error') {
-      return unavailableReason ?? 'Erreur de connexion au backend';
-    }
-    return 'Flux backend fermé';
-  }
-  if (!available) {
-    return unavailableReason ?? 'Démonstration indisponible';
-  }
-  if (simulationStatus === 'completed' || playbackStatus === 'finished') {
-    return 'Démonstration terminée';
-  }
-  if (playbackStatus === 'playing') {
-    return 'Lecture locale en cours';
-  }
-  if (playbackStatus === 'paused') {
-    return 'Lecture locale en pause';
-  }
-  return 'Démo prête (moteur non connecté)';
-}
-
 export function SimulationToolbar({
   source = 'demo',
-  streamStatus = 'idle',
   available = false,
-  tick = null,
-  latestTick = null,
-  isViewingLatest = true,
-  simulationStatus = null,
   playbackStatus = 'ready',
   currentIndex = 0,
   totalSnapshots = 0,
   speedMs = 1000,
-  unavailableReason = null,
   onPlay,
   onPause,
   onStepNext,
@@ -91,22 +40,6 @@ export function SimulationToolbar({
     totalSnapshots === 0 ||
     currentIndex >= totalSnapshots - 1 ||
     playbackStatus === 'finished';
-
-  const tickText =
-    tick === null
-      ? 'Tick —'
-      : !isViewingLatest && latestTick !== null
-        ? `Tick ${tick} / ${latestTick} · ${tick} min`
-        : `Tick ${tick} · ${tick} min`;
-
-  const statusText = getStatusText(
-    source,
-    streamStatus,
-    available,
-    playbackStatus,
-    simulationStatus,
-    unavailableReason,
-  );
 
   return (
     <div className="toolbar" role="region" aria-label="Contrôles de simulation">
@@ -161,10 +94,6 @@ export function SimulationToolbar({
           ))}
         </select>
       </label>
-
-      <span className="toolbar-spacer" />
-      <b className="toolbar-tick">{tickText}</b>
-      <span className="toolbar-status">{statusText}</span>
     </div>
   );
 }

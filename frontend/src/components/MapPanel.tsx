@@ -20,7 +20,6 @@ interface MapPanelProps {
   selectedAgent?: AgentSelection | null;
   onSelectAgent?: (selection: AgentSelection | null) => void;
   title?: string;
-  subtitle?: string;
   attribution?: MapAttribution;
   loading?: boolean;
   error?: string | null;
@@ -35,7 +34,6 @@ export function MapPanel({
   selectedAgent = null,
   onSelectAgent,
   title = 'Réseau routier',
-  subtitle = 'Mode démonstration · moteur non connecté',
   attribution,
   loading = false,
   error = null,
@@ -88,9 +86,6 @@ export function MapPanel({
     setCamera(createFittedCamera(indexedMap?.bounds ?? null));
   };
 
-  const nodeCount = indexedMap?.definition.nodes.length ?? 0;
-  const edgeCount = indexedMap?.edges.length ?? 0;
-
   return (
     <section className="map-panel" aria-label="Zone de la carte">
       <MapCanvas
@@ -106,17 +101,6 @@ export function MapPanel({
 
       <div className="map-label">
         <b>{title}</b>
-        <small>{subtitle}</small>
-        {hasGeometry && (
-          <small className="map-meta">
-            {nodeCount.toLocaleString('fr-FR')} nœuds ·{' '}
-            {edgeCount.toLocaleString('fr-FR')} voies · zoom{' '}
-            {camera.zoom.toFixed(1).replace('.', ',')}×
-            {snapshot
-              ? ` · ${snapshot.cars.length} véh. · ${snapshot.stations.length} st.`
-              : ''}
-          </small>
-        )}
       </div>
 
       {attribution && (

@@ -16,11 +16,6 @@ export function CumulativeStatsSection({
 }: CumulativeStatsSectionProps) {
   return (
     <div className="stats-section" aria-label="Statistiques cumulées">
-      <p className="hint stats-section-caption">
-        Valeurs cumulées par le backend depuis le début de la simulation jusqu’au
-        tick affiché.
-      </p>
-
       <h3>Exécution</h3>
       <div>
         <div className="metric-row">

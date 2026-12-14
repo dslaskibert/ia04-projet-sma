@@ -2,7 +2,7 @@
 
 Interface web React + TypeScript pour le projet multi-agents **IA04** (UTC), destinée à visualiser et piloter la simulation Go d'un réseau urbain de bornes de recharge.
 
-> État actuel (**étape 08 — affichage des statistiques de simulation**) : affichage complet des 51 indicateurs calculés par le backend Go — 19 statistiques instantanées (`Statistiques`), 11 statistiques cumulées (`StatistiquesCumulees`) dans un panneau à onglets réutilisable, 7 statistiques individuelles par véhicule (`StatistiquesVoiture`) et 14 statistiques individuelles par station (`StatistiquesStation`) — synchronisés sur le tick affiché (lecture et navigation historique), avec accès direct par clic aux véhicules extrêmes de batterie et séquences de démonstration pré-traitées par `backend.ConsommerSnapshots`. Aucun recalcul statistique côté client ni connexion HTTP/SSE en direct (étape 10).
+> État actuel (**étape 09 — graphiques et résultats**) : page **Résultats** complète et statique (graphiques SVG natifs sans animation ni dépendance supplémentaire) exploitant l'historique unifié `ResultatBackend` : résumé provisoire/final et indicateurs cumulés, 8 courbes temporelles en lignes droites (états, batteries, occupation, files, temps, distances), comparaison entre stations (5 diagrammes en barres + tableau triable des 14 indicateurs), comparaison entre véhicules (recherche + tableau triable des 7 indicateurs) et sélecteur d'évolution individuelle d'un véhicule ou d'une station. Aucune connexion HTTP/SSE en direct (étape 10).
 
 ## Technologies utilisées
 
@@ -73,7 +73,9 @@ frontend/
     ├── assets/
     │   └── fonts/gitlab-sans/    # Police GitLab Sans (WOFF2 + licence OFL-1.1)
     ├── components/
+    │   ├── charts/               # Graphiques SVG statiques sans animation (SimpleLineChart, SimpleBarChart)
     │   ├── config/               # Sections du formulaire de configuration (général, carte, véhicules, stations, réseau, tableau d'info)
+    │   ├── results/              # Sections de la page Résultats (résumé, comparaison stations/véhicules, évolution individuelle)
     │   ├── CarInspector.tsx      # Panneau d'inspection individuelle d'un véhicule (7 indicateurs backend)
     │   ├── CumulativeStatsSection.tsx # Section réutilisable des 11 statistiques cumulées (StatistiquesCumulees)
     │   ├── Header.tsx            # En-tête et identification du projet
@@ -92,7 +94,7 @@ frontend/
     ├── pages/
     │   ├── SimulationPage.tsx    # Page Simulation
     │   ├── ConfigurationPage.tsx # Page Configuration (formulaire complet et validation locale)
-    │   └── ResultsPage.tsx       # Page Résultats (structure réservée étape 09)
+    │   └── ResultsPage.tsx       # Page Résultats (résumé, graphiques SVG statiques, tableaux et évolution individuelle)
     ├── services/
     │   └── simulationStream.ts   # Service SSE paramétrable (EventSource, validation JSON ResultatBackend, isolation)
     ├── utils/
@@ -102,6 +104,8 @@ frontend/
     │   ├── agents.test.ts        # Tests des agents, associations, lecture et compatibilité
     │   ├── inspection.test.tsx   # Tests de détection, clic/glisser, inspection et statistiques backend
     │   ├── reception.test.tsx    # Tests d'historique, ticks répétés, navigation temporelle et service SSE
+    │   ├── results.test.tsx      # Tests des séries temporelles, tris, recherche, évolution individuelle et page Résultats
+    │   ├── resultsData.ts        # Extraction pure des séries temporelles, comparaisons et évolutions individuelles
     │   ├── configPresets.ts      # Scénarios prédéfinis dérivés de configs/*.yaml
     │   ├── configConversions.ts  # Conversions pourcentages <-> fractions sans bornage silencieux
     │   ├── validateConfig.ts     # Validation locale alignée sur config/config.go

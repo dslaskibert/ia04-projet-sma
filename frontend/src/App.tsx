@@ -57,7 +57,9 @@ export function App({
           onResetPreset={handleResetPreset}
         />
       )}
-      {currentPage === 'results' && <ResultsPage />}
+      {currentPage === 'results' && (
+        <ResultsPage presetId={presetId} results={results} />
+      )}
     </>
   );
 }

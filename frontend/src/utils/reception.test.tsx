@@ -475,7 +475,7 @@ describe('Couche de réception SSE et validation des messages ResultatBackend', 
     expect(manager.getActiveRunId()).toBeNull();
   });
 
-  it('rend la barre de navigation temporelle en distinguant mode historique et dernier tick', () => {
+  it('rend les contrôles de navigation temporelle sans badges ni compteurs superflus', () => {
     const pastHtml = renderToStaticMarkup(
       <HistoryNavigationBar
         available={true}
@@ -483,36 +483,36 @@ describe('Couche de réception SSE et validation des messages ResultatBackend', 
         latestTick={12}
         viewedIndex={4}
         uniqueTicksCount={12}
-        messagesReceived={12}
         isViewingLatest={false}
-        isCompleted={false}
         onSelectIndex={() => undefined}
         onStepPrevious={() => undefined}
         onStepNext={() => undefined}
         onFollowLatest={() => undefined}
       />,
     );
-    expect(pastHtml).toContain('Consultation historique · Tick 5 / 12');
-    expect(pastHtml).toContain('12 ticks · 12 messages');
+    expect(pastHtml).toContain('◀ Précédent');
+    expect(pastHtml).toContain('Suivant ▶');
     expect(pastHtml).toContain('Dernier tick');
+    expect(pastHtml).toContain('aria-valuetext="Tick 5 sur 12"');
+    expect(pastHtml).not.toContain('Consultation historique');
+    expect(pastHtml).not.toContain('messages');
 
-    const completedHtml = renderToStaticMarkup(
+    const latestHtml = renderToStaticMarkup(
       <HistoryNavigationBar
         available={true}
         viewedTick={50}
         latestTick={50}
         viewedIndex={49}
         uniqueTicksCount={50}
-        messagesReceived={51}
         isViewingLatest={true}
-        isCompleted={true}
         onSelectIndex={() => undefined}
         onStepPrevious={() => undefined}
         onStepNext={() => undefined}
         onFollowLatest={() => undefined}
       />,
     );
-    expect(completedHtml).toContain('Dernier tick : <b>50</b> (terminée)');
-    expect(completedHtml).toContain('50 ticks · 51 messages');
+    expect(latestHtml).toContain('aria-valuetext="Tick 50 sur 50"');
+    expect(latestHtml).not.toContain('Dernier tick :');
+    expect(latestHtml).not.toContain('51 messages');
   });
 });
