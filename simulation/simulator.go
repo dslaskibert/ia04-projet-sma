@@ -13,15 +13,24 @@ import (
 )
 
 type agentSlot struct {
-	agent   agent.Agent
-	tickIn  chan types.SimTime
-	doneOut chan struct{}
+	agent      agent.Agent
+	tickIn     chan types.SimTime
+	doneOut    chan struct{}
+	stopCancel context.CancelFunc // utilisé pour RemoveCar
+}
+
+// appliquée par la boucle Run entre deux ticks
+// le point d'entrée pour muter l'état des agents en cours de simu
+// garantit l'absence de data race sans aucun mutex
+type Command interface {
+	apply(simu *Simu)
 }
 
 // moteur de la simulation
 // - gère les ticks de simulation
 // - liste des agents
 // - expose un channel de snapshots lu par le backend d'Arthur et une MapDefinition initiale pour la carte
+// - reçoit des commandes de modification via un canal drainé entre ticks
 type Simu struct {
 	id     string // identifiant l'exécution ex "sim-001"
 	carte  environment.Map
@@ -39,6 +48,16 @@ type Simu struct {
 
 	// appelé à chaque tick avec le snapshot, pour les mesures
 	observer func(api.SimulationSnapshot)
+
+	// commandes externes (SpawnCar / RemoveCar) appliquées entre deux ticks.
+	commands chan Command
+
+	// contexte parent des goroutines d'agents, stocké à l'entrée de Run pour que les
+	// agents ajoutés (SpawnCar) soient lancés avec un ctx dérivé du même root
+	runCtx context.Context
+
+	// compteur pour l'attribution des IDs des voitures spawnées à chaud
+	nextCarID types.CarID
 }
 
 // Vérification à la compilation que *Simu implémente types.Registry.
@@ -53,6 +72,9 @@ func NewSimu(id string, carte environment.Map) *Simu {
 		stationByID: make(map[types.StationID]types.StationHandle),
 		carByID:     make(map[types.CarID]types.CarHandle),
 		snapshots:   make(chan api.SimulationSnapshot),
+		// Buffer de 64 commandes en attente sans bloquer
+		commands:  make(chan Command, 64),
+		nextCarID: 1,
 	}
 }
 
@@ -79,6 +101,10 @@ func (simu *Simu) RegisterAgent(a agent.Agent) {
 			panic(fmt.Sprintf("RegisterAgent: voiture ID %d déjà enregistrée", ch.ID()))
 		}
 		simu.carByID[ch.ID()] = ch
+		// garder le compteur cohérent
+		if ch.ID() >= simu.nextCarID {
+			simu.nextCarID = ch.ID() + 1
+		}
 	}
 	if ib, ok := a.(types.InfoBoardHandle); ok {
 		if simu.infoBoard != nil {
@@ -135,17 +161,114 @@ func (simu *Simu) MapDefinition() api.MapDefinition {
 	return buildMapDefinition(simu.carte)
 }
 
+// ajouter une voiture en cours de simu
+// la voiture est ajoutée au prochain intervalle entre-tick, le moteur attribue lui-même l'ID et le passe à la factory
+// la factory reçoit l'ID, construit la voiture (position, batterie, stratégie, rng propre) et la renvoie
+func (simu *Simu) SpawnCar(factory func(id types.CarID) agent.Agent) {
+	simu.commands <- &cmdSpawnCar{factory: factory}
+}
+
+// retirer la voiture d'ID donné, le ctx de l'agent est annulé pour que sa goroutine se termine proprement
+func (simu *Simu) RemoveCar(id types.CarID) {
+	simu.commands <- &cmdRemoveCar{id: id}
+}
+
+// pour ajouter une voiture en direct entre deux ticks.
+type cmdSpawnCar struct {
+	factory func(id types.CarID) agent.Agent
+}
+
+func (c *cmdSpawnCar) apply(simu *Simu) {
+	id := simu.nextCarID
+	simu.nextCarID++
+
+	a := c.factory(id)
+
+	// ctx propre à cet agent qui permet de le canceller individuellement avec RemoveCar
+	agentCtx, cancel := context.WithCancel(simu.runCtx)
+
+	slot := agentSlot{
+		agent:      a,
+		tickIn:     make(chan types.SimTime),
+		doneOut:    make(chan struct{}),
+		stopCancel: cancel,
+	}
+
+	simu.agents = append(simu.agents, slot)
+
+	// indexe dans le registre
+	if ch, ok := a.(types.CarHandle); ok {
+		simu.carByID[ch.ID()] = ch
+	}
+
+	go a.Start(agentCtx, slot.tickIn, slot.doneOut)
+
+	fmt.Printf("[simu] voiture ID %d ajoutée à chaud\n", id)
+}
+
+// retire une voiture entre deux ticks
+type cmdRemoveCar struct {
+	id types.CarID
+}
+
+func (c *cmdRemoveCar) apply(simu *Simu) {
+	// trouve le slot par ID de voiture
+	idx := -1
+	for i, slot := range simu.agents {
+		if ch, ok := slot.agent.(types.CarHandle); ok && ch.ID() == c.id {
+			idx = i
+			break
+		}
+	}
+	if idx == -1 {
+		// ID inconnu
+		return
+	}
+
+	slot := simu.agents[idx]
+
+	// signale à l'agent qu'il doit s'arrêter via son ctx propre
+	if slot.stopCancel != nil {
+		slot.stopCancel()
+	}
+
+	// retirer du slice et du registre
+	simu.agents = append(simu.agents[:idx], simu.agents[idx+1:]...)
+	delete(simu.carByID, c.id)
+
+	fmt.Printf("[simu] voiture ID %d retirée à chaud\n", c.id)
+}
+
+// consomme toutes les commandes en attente et les applique dans l'ordre
+func (simu *Simu) drainCommands() {
+	for {
+		select {
+		case cmd := <-simu.commands:
+			cmd.apply(simu)
+		default:
+			return
+		}
+	}
+}
+
 // Boucle de simulation
 func (simu *Simu) Run(ctx context.Context, maxTicks int) {
-	// Création des agents
+	simu.runCtx = ctx
+
+	// Création des agents initiaux où chaque agent reçoit un ctx dérivé pour pouvoir être annulé
 	fmt.Println("Log: Création des agents")
-	for _, agt := range simu.agents {
-		go agt.agent.Start(ctx, agt.tickIn, agt.doneOut)
+	for i := range simu.agents {
+		agentCtx, cancel := context.WithCancel(ctx)
+		simu.agents[i].stopCancel = cancel
+		go simu.agents[i].agent.Start(agentCtx, simu.agents[i].tickIn, simu.agents[i].doneOut)
 	}
 
 	// Boucle de simulation
 	fmt.Println("Log: Démarrage de la boucle principale de la simulation")
 	for tick := 1; tick <= maxTicks; tick++ {
+		// traiter les commandes en attente avant le tick
+		simu.drainCommands()
+
 		fmt.Printf("Début du tick %d\n", tick)
 		now := types.SimTime(tick)
 
