@@ -80,8 +80,12 @@ func New(params Params, reg types.Registry, rng *rand.Rand) *InfoBoard {
 func (ib *InfoBoard) Step(now types.SimTime) {
 	reports := ib.drainInbox()
 
+	ib.mu.RLock()
+	mode := ib.params.Mode
+	ib.mu.RUnlock()
+
 	var next []types.StationInfo
-	switch ib.params.Mode {
+	switch mode {
 	case ModeDelayed:
 		next = ib.stepDelayed(now)
 	case ModeNoisy:
@@ -126,6 +130,10 @@ func (ib *InfoBoard) pollGroundTruth(now types.SimTime) []types.StationInfo {
 
 func (ib *InfoBoard) stepDelayed(now types.SimTime) []types.StationInfo {
 	truth := ib.pollGroundTruth(now)
+	if len(ib.history) != ib.params.DelayTicks+1 {
+		ib.history = make([][]types.StationInfo, ib.params.DelayTicks+1)
+		ib.histLen = 0
+	}
 	capH := len(ib.history)
 	if capH <= 1 {
 		return truth
@@ -249,4 +257,23 @@ func cloneInfos(in []types.StationInfo) []types.StationInfo {
 	out := make([]types.StationInfo, len(in))
 	copy(out, in)
 	return out
+}
+
+// SetMode change le mode du tableau d'information en cours de simulation (thread-safe).
+func (ib *InfoBoard) SetMode(mode Mode) {
+	switch mode {
+	case ModePerfect, ModeDelayed, ModeNoisy, ModeRelayed:
+	default:
+		return
+	}
+	ib.mu.Lock()
+	ib.params.Mode = mode
+	ib.mu.Unlock()
+}
+
+// Mode retourne le mode actif du tableau d'information (thread-safe).
+func (ib *InfoBoard) Mode() Mode {
+	ib.mu.RLock()
+	defer ib.mu.RUnlock()
+	return ib.params.Mode
 }
