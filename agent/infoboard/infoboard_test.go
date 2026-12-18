@@ -194,3 +194,41 @@ func TestInfoBoardConcurrentRaceSafety(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestInfoBoardSetModeConcurrentRaceSafety(t *testing.T) {
+	s1, _, reg := newTestStations()
+	ib := New(Params{Mode: ModePerfect, DelayTicks: 2, NoiseQueueStd: 1.0, NoisePriceStd: 0.05}, reg, rand.New(rand.NewSource(9)))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	tickIn := make(chan types.SimTime)
+	doneOut := make(chan struct{})
+	go ib.Start(ctx, tickIn, doneOut)
+
+	modes := []Mode{ModePerfect, ModeDelayed, ModeNoisy, ModeRelayed}
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 40; i++ {
+			ib.SetMode(modes[i%len(modes)])
+			_ = ib.Mode()
+			_ = ib.StationInfos()
+		}
+	}()
+
+	for tick := types.SimTime(1); tick <= 30; tick++ {
+		s1.SetState(int(tick%5), 0.30, true, tick)
+		tickIn <- tick
+		<-doneOut
+	}
+	wg.Wait()
+
+	// Vérifie qu'un mode invalide est ignoré
+	current := ib.Mode()
+	ib.SetMode(Mode("invalid"))
+	if ib.Mode() != current {
+		t.Fatalf("expected invalid mode to be ignored, got %q", ib.Mode())
+	}
+}
