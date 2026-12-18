@@ -227,6 +227,8 @@ func (c *cmdRemoveCar) apply(simu *Simu) {
 
 	slot := simu.agents[idx]
 
+	// TODO notifier les stations si la voiture est en file ou en charge
+
 	// signale à l'agent qu'il doit s'arrêter via son ctx propre
 	if slot.stopCancel != nil {
 		slot.stopCancel()
