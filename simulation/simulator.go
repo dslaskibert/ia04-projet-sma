@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"sync/atomic"
 	"time"
 
 	"github.com/dslaskibert/ia04-projet-sma/agent"
@@ -60,9 +61,11 @@ type Simu struct {
 	// compteur pour l'attribution des IDs des voitures spawnées à chaud
 	nextCarID types.CarID
 
+	// pour que SetTickInterval soit appelé pendant Run sans data race.
 	// Délai réel entre deux ticks avec 0 = full speed pour les run dans le terminal
 	// En mode serveur HTTP le backend initialise à 100/500 ms pour que le frontend envoie des commandes entre deux ticks
-	tickInterval time.Duration
+	// Délai réel entre deux ticks, stocké en nanosecondes pour un accès atomique.
+	tickIntervalNs atomic.Int64
 }
 
 // Vérification à la compilation que *Simu implémente types.Registry.
@@ -156,8 +159,9 @@ func (simu *Simu) SetObserver(f func(api.SimulationSnapshot)) {
 }
 
 // configurer le délai réel entre deux ticks avec 0 = vitesse max
+// thread safe
 func (simu *Simu) SetTickInterval(d time.Duration) {
-	simu.tickInterval = d
+	simu.tickIntervalNs.Store(int64(d))
 }
 
 // branche le réseau électrique
@@ -302,10 +306,10 @@ func (simu *Simu) Run(ctx context.Context, maxTicks int) {
 		}
 		simu.publishSnapshot(snap)
 
-		// pause réelle entre deux ticks en mode live
-		if simu.tickInterval > 0 {
+		// pause réelle entre deux ticks en mode live s'il reste un tick à faire
+		if interval := time.Duration(simu.tickIntervalNs.Load()); interval > 0 && tick < maxTicks {
 			select {
-			case <-time.After(simu.tickInterval):
+			case <-time.After(interval):
 			case <-ctx.Done():
 				fmt.Println("Log: Simulation interrompue par le contexte")
 				close(simu.snapshots)
