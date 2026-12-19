@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"sync"
 	"time"
 
@@ -14,7 +15,10 @@ import (
 	"github.com/dslaskibert/ia04-projet-sma/simulation"
 )
 
-const intervalleTickParDefaut = 250 * time.Millisecond
+const (
+	intervalleTickParDefaut = 250 * time.Millisecond
+	intervalleTickMaxMs     = 1000
+)
 
 // Serveur conserve la simulation actuellement accessible au frontend.
 type Serveur struct {
@@ -38,16 +42,22 @@ func NouveauServeur() *Serveur {
 	return &Serveur{}
 }
 
-// Handler retourne les trois routes HTTP du backend.
+// Handler retourne les routes HTTP du backend.
 func (s *Serveur) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/simulation", s.demarrerSimulation)
+	mux.HandleFunc("POST /api/simulation/speed", s.modifierVitesse)
 	mux.HandleFunc("GET /api/map", s.envoyerCarte)
 	mux.HandleFunc("GET /api/events", s.envoyerEvenements)
 	return avecCORS(mux)
 }
 
 func (s *Serveur) demarrerSimulation(w http.ResponseWriter, r *http.Request) {
+	intervalle, err := lireIntervalleInitial(r)
+	if err != nil {
+		repondreErreur(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	var cfg config.Config
 	decodeur := json.NewDecoder(r.Body)
 	decodeur.DisallowUnknownFields()
@@ -81,7 +91,7 @@ func (s *Serveur) demarrerSimulation(w http.ResponseWriter, r *http.Request) {
 		repondreErreur(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
-	simu.SetTickInterval(intervalleTickParDefaut)
+	simu.SetTickInterval(intervalle)
 	execution := &simulationHTTP{
 		simu:       simu,
 		carte:      simu.MapDefinition(),
@@ -109,6 +119,67 @@ func (s *Serveur) simulationCourante() *simulationHTTP {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.simulation
+}
+
+func (s *Serveur) modifierVitesse(w http.ResponseWriter, r *http.Request) {
+	var requete struct {
+		TickIntervalMs *int64 `json:"tickIntervalMs"`
+	}
+	decodeur := json.NewDecoder(r.Body)
+	decodeur.DisallowUnknownFields()
+	if err := decodeur.Decode(&requete); err != nil {
+		repondreErreur(w, http.StatusBadRequest, "JSON invalide: "+err.Error())
+		return
+	}
+	var supplement any
+	if err := decodeur.Decode(&supplement); err != io.EOF {
+		repondreErreur(w, http.StatusBadRequest, "JSON invalide: plusieurs valeurs reçues")
+		return
+	}
+	if requete.TickIntervalMs == nil {
+		repondreErreur(w, http.StatusBadRequest, "tickIntervalMs est requis")
+		return
+	}
+	intervalle, err := convertirIntervalleMs(*requete.TickIntervalMs)
+	if err != nil {
+		repondreErreur(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	execution := s.simulationCourante()
+	if execution == nil {
+		repondreErreur(w, http.StatusNotFound, "aucune simulation")
+		return
+	}
+	if !execution.estEnCours() {
+		repondreErreur(w, http.StatusConflict, "la simulation est terminée")
+		return
+	}
+	execution.simu.SetTickInterval(intervalle)
+	repondreJSON(w, http.StatusOK, map[string]int64{"tickIntervalMs": *requete.TickIntervalMs})
+}
+
+func lireIntervalleInitial(r *http.Request) (time.Duration, error) {
+	parametres := r.URL.Query()
+	if !parametres.Has("tickIntervalMs") {
+		return intervalleTickParDefaut, nil
+	}
+	brut := parametres.Get("tickIntervalMs")
+	if brut == "" {
+		return 0, fmt.Errorf("tickIntervalMs invalide: valeur vide")
+	}
+	ms, err := strconv.ParseInt(brut, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("tickIntervalMs invalide: entier attendu")
+	}
+	return convertirIntervalleMs(ms)
+}
+
+func convertirIntervalleMs(ms int64) (time.Duration, error) {
+	if ms < 0 || ms > intervalleTickMaxMs {
+		return 0, fmt.Errorf("tickIntervalMs doit être compris entre 0 et %d", intervalleTickMaxMs)
+	}
+	return time.Duration(ms) * time.Millisecond, nil
 }
 
 func (s *Serveur) envoyerCarte(w http.ResponseWriter, _ *http.Request) {

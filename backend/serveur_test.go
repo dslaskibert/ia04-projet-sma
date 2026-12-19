@@ -230,3 +230,173 @@ func TestServeurAppliqueIntervalleParDefautSansModifierInitialiserSimulation(t *
 		t.Fatalf("durée CLI = %v, aucune pause ne doit être appliquée par InitialiserSimulation", dureeCLI)
 	}
 }
+
+func TestServeurValideEtAppliqueIntervalleInitial(t *testing.T) {
+	serveur := httptest.NewServer(backend.NouveauServeur().Handler())
+	defer serveur.Close()
+
+	cfg := configurationHTTP(t)
+	donnees, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, requete := range []string{"-1", "abc", "", "1001"} {
+		reponse, err := serveur.Client().Post(serveur.URL+"/api/simulation?tickIntervalMs="+requete, "application/json", bytes.NewReader(donnees))
+		if err != nil {
+			t.Fatal(err)
+		}
+		reponse.Body.Close()
+		if reponse.StatusCode != http.StatusBadRequest {
+			t.Fatalf("tickIntervalMs=%q: statut = %d, attendu 400", requete, reponse.StatusCode)
+		}
+	}
+
+	debutZero := time.Now()
+	reponse, err := serveur.Client().Post(serveur.URL+"/api/simulation?tickIntervalMs=0", "application/json", bytes.NewReader(donnees))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reponse.Body.Close()
+	if reponse.StatusCode != http.StatusAccepted {
+		t.Fatalf("tickIntervalMs=0: statut = %d, attendu 202", reponse.StatusCode)
+	}
+	evenements, err := serveur.Client().Get(serveur.URL + "/api/events")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resultats := lireSSE(t, evenements.Body)
+	evenements.Body.Close()
+	if len(resultats) != 3 || resultats[2].Snapshot.Simulation.Status != api.StatusCompleted {
+		t.Fatalf("résultats inattendus pour intervalle 0: %d", len(resultats))
+	}
+	if duree := time.Since(debutZero); duree >= 150*time.Millisecond {
+		t.Fatalf("durée avec tickIntervalMs=0 = %v, attendue < 150ms", duree)
+	}
+
+	reponse, err = serveur.Client().Post(serveur.URL+"/api/simulation?tickIntervalMs=80", "application/json", bytes.NewReader(donnees))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reponse.Body.Close()
+	if reponse.StatusCode != http.StatusAccepted {
+		t.Fatalf("tickIntervalMs=80: statut = %d, attendu 202", reponse.StatusCode)
+	}
+	evenements, err = serveur.Client().Get(serveur.URL + "/api/events")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resultats = lireSSE(t, evenements.Body)
+	evenements.Body.Close()
+	if len(resultats) != 3 || resultats[2].Snapshot.Simulation.Status != api.StatusCompleted {
+		t.Fatalf("résultats inattendus pour intervalle 80: %d", len(resultats))
+	}
+
+	cfgUnTick := cfg
+	cfgUnTick.MaxTicks = 1
+	donneesUnTick, err := json.Marshal(cfgUnTick)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reponse, err = serveur.Client().Post(serveur.URL+"/api/simulation?tickIntervalMs=1000", "application/json", bytes.NewReader(donneesUnTick))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reponse.Body.Close()
+	if reponse.StatusCode != http.StatusAccepted {
+		t.Fatalf("tickIntervalMs=1000: statut = %d, attendu 202", reponse.StatusCode)
+	}
+	evenements, err = serveur.Client().Get(serveur.URL + "/api/events")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resultats = lireSSE(t, evenements.Body)
+	evenements.Body.Close()
+	if len(resultats) != 2 || resultats[1].Snapshot.Simulation.Status != api.StatusCompleted {
+		t.Fatalf("résultats inattendus pour intervalle 1000: %d", len(resultats))
+	}
+}
+
+func TestServeurModifieVitesseEnCoursEtRejetteRequetesInvalides(t *testing.T) {
+	serveur := httptest.NewServer(backend.NouveauServeur().Handler())
+	defer serveur.Close()
+
+	reponse, err := serveur.Client().Post(serveur.URL+"/api/simulation/speed", "application/json", strings.NewReader(`{"tickIntervalMs":100}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reponse.Body.Close()
+	if reponse.StatusCode != http.StatusNotFound {
+		t.Fatalf("sans simulation = %d, attendu 404", reponse.StatusCode)
+	}
+
+	for _, corps := range []string{
+		`{`,
+		`{}`,
+		`{"tickIntervalMs":null}`,
+		`{"tickIntervalMs":-1}`,
+		`{"tickIntervalMs":1001}`,
+		`{"tickIntervalMs":100,"inconnu":1}`,
+		`{"tickIntervalMs":100}{"tickIntervalMs":200}`,
+	} {
+		reponse, err := serveur.Client().Post(serveur.URL+"/api/simulation/speed", "application/json", strings.NewReader(corps))
+		if err != nil {
+			t.Fatal(err)
+		}
+		reponse.Body.Close()
+		if reponse.StatusCode != http.StatusBadRequest {
+			t.Fatalf("corps %s: statut = %d, attendu 400", corps, reponse.StatusCode)
+		}
+	}
+
+	cfg := configurationHTTP(t)
+	cfg.MaxTicks = 4
+	donnees, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reponse, err = serveur.Client().Post(serveur.URL+"/api/simulation?tickIntervalMs=200", "application/json", bytes.NewReader(donnees))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reponse.Body.Close()
+	if reponse.StatusCode != http.StatusAccepted {
+		t.Fatalf("démarrage = %d, attendu 202", reponse.StatusCode)
+	}
+
+	for _, valeur := range []int64{1000, 50, 0} {
+		corps, _ := json.Marshal(map[string]int64{"tickIntervalMs": valeur})
+		reponse, err := serveur.Client().Post(serveur.URL+"/api/simulation/speed", "application/json", bytes.NewReader(corps))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var resultat map[string]int64
+		if err := json.NewDecoder(reponse.Body).Decode(&resultat); err != nil {
+			reponse.Body.Close()
+			t.Fatal(err)
+		}
+		reponse.Body.Close()
+		if reponse.StatusCode != http.StatusOK || resultat["tickIntervalMs"] != valeur {
+			t.Fatalf("modification vers %d: statut=%d, corps=%v", valeur, reponse.StatusCode, resultat)
+		}
+	}
+
+	evenements, err := serveur.Client().Get(serveur.URL + "/api/events")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resultats := lireSSE(t, evenements.Body)
+	evenements.Body.Close()
+	if len(resultats) != 5 || resultats[4].Snapshot.Simulation.Status != api.StatusCompleted {
+		t.Fatalf("résultats finaux inattendus: %d", len(resultats))
+	}
+
+	reponse, err = serveur.Client().Post(serveur.URL+"/api/simulation/speed", "application/json", strings.NewReader(`{"tickIntervalMs":100}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reponse.Body.Close()
+	if reponse.StatusCode != http.StatusConflict {
+		t.Fatalf("après fin = %d, attendu 409", reponse.StatusCode)
+	}
+}
