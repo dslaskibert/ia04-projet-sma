@@ -3,6 +3,7 @@ package backend_test
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/dslaskibert/ia04-projet-sma/api"
 	"github.com/dslaskibert/ia04-projet-sma/backend"
@@ -185,4 +187,46 @@ func TestServeurRetransmetToutLHistoriqueApresReconnexion(t *testing.T) {
 	<-premierTermine
 
 	demarrerHTTP(t, serveur.Client(), serveur.URL, configurationHTTP(t))
+}
+
+func TestServeurAppliqueIntervalleParDefautSansModifierInitialiserSimulation(t *testing.T) {
+	cfg := configurationHTTP(t)
+
+	serveur := httptest.NewServer(backend.NouveauServeur().Handler())
+	defer serveur.Close()
+
+	debutHTTP := time.Now()
+	demarrerHTTP(t, serveur.Client(), serveur.URL, cfg)
+	reponse, err := serveur.Client().Get(serveur.URL + "/api/events")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resultats := lireSSE(t, reponse.Body)
+	reponse.Body.Close()
+	dureeHTTP := time.Since(debutHTTP)
+
+	if len(resultats) != 3 || resultats[2].Snapshot.Simulation.Status != api.StatusCompleted {
+		t.Fatalf("résultats HTTP inattendus: %d", len(resultats))
+	}
+	if dureeHTTP < 200*time.Millisecond {
+		t.Fatalf("durée HTTP = %v, attente d'au moins 200ms pour l'intervalle par défaut", dureeHTTP)
+	}
+
+	simu, err := backend.InitialiserSimulation("sim-cli", &cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	debutCLI := time.Now()
+	go func() {
+		for range simu.Snapshots() {
+		}
+	}()
+	ctx, annuler := context.WithCancel(context.Background())
+	defer annuler()
+	simu.Run(ctx, cfg.MaxTicks)
+	dureeCLI := time.Since(debutCLI)
+
+	if dureeCLI >= 150*time.Millisecond {
+		t.Fatalf("durée CLI = %v, aucune pause ne doit être appliquée par InitialiserSimulation", dureeCLI)
+	}
 }

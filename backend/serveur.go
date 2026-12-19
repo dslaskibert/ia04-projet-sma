@@ -7,10 +7,14 @@ import (
 	"io"
 	"net/http"
 	"sync"
+	"time"
 
 	"github.com/dslaskibert/ia04-projet-sma/api"
 	"github.com/dslaskibert/ia04-projet-sma/config"
+	"github.com/dslaskibert/ia04-projet-sma/simulation"
 )
+
+const intervalleTickParDefaut = 250 * time.Millisecond
 
 // Serveur conserve la simulation actuellement accessible au frontend.
 type Serveur struct {
@@ -21,6 +25,7 @@ type Serveur struct {
 
 type simulationHTTP struct {
 	mu         sync.RWMutex
+	simu       *simulation.Simu
 	carte      api.MapDefinition
 	resultats  []ResultatBackend
 	changement chan struct{}
@@ -76,7 +81,9 @@ func (s *Serveur) demarrerSimulation(w http.ResponseWriter, r *http.Request) {
 		repondreErreur(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
+	simu.SetTickInterval(intervalleTickParDefaut)
 	execution := &simulationHTTP{
+		simu:       simu,
 		carte:      simu.MapDefinition(),
 		resultats:  make([]ResultatBackend, 0),
 		changement: make(chan struct{}, 1),
