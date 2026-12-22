@@ -158,6 +158,8 @@ func (s *Station) receiveMessages(t types.SimTime) {
 				s.leaveQueue(m.CarID, t)
 			case messages.StopChargeMessage:
 				s.stopCharge(m.CarID, t)
+			case messages.StationBreakdownMessage:
+				s.setBroken(m.Broken, t)
 			default:
 				fmt.Printf("[%s] tour %d : message inconnu %T, ignoré\n", s.Name(), t, msg)
 			}
@@ -325,15 +327,48 @@ func (s *Station) breakAndRepair(now types.SimTime) {
 		if s.failureProb <= 0 || s.rng.Float64() >= s.failureProb {
 			continue
 		}
-		p.Broken = true
-		p.repairLeft = s.repairMinutes
 		fmt.Printf("[%s] tour %d : borne p%d en panne (réparation en %d min)\n", s.Name(), now, i+1, s.repairMinutes)
-		if p.Car != nil {
-			car := *p.Car
-			car.arrivedAt = now // sa nouvelle attente commence maintenant
-			bumped = append(bumped, car)
-			p.Car = nil
-			fmt.Printf("[%s] tour %d : voiture %d remise en tête de file\n", s.Name(), now, car.carID)
+		if car := s.breakPump(i, now, s.repairMinutes); car != nil {
+			bumped = append(bumped, *car)
+		}
+	}
+	if len(bumped) > 0 {
+		s.queue = append(bumped, s.queue...)
+	}
+}
+
+// breakPump : la borne i casse. Si une voiture chargeait dessus, on la renvoie pour la remettre en tête de file
+func (s *Station) breakPump(i int, now types.SimTime, repair int) *chargeRequest {
+	p := &s.pumps[i]
+	p.Broken = true
+	p.repairLeft = repair
+	if p.Car == nil {
+		return nil
+	}
+	car := *p.Car
+	car.arrivedAt = now // sa nouvelle attente commence maintenant
+	p.Car = nil
+	fmt.Printf("[%s] tour %d : voiture %d remise en tête de file\n", s.Name(), now, car.carID)
+	return &car
+}
+
+// setBroken : panne ou réparation de toute la station, demandée depuis l'interface
+// en panne, les bornes n'ont pas de réparation prévue : elles attendent qu'on répare la station
+func (s *Station) setBroken(broken bool, now types.SimTime) {
+	if !broken {
+		for i := range s.pumps {
+			s.pumps[i].Broken = false
+			s.pumps[i].repairLeft = 0
+		}
+		fmt.Printf("[%s] tour %d : station réparée\n", s.Name(), now)
+		return
+	}
+
+	fmt.Printf("[%s] tour %d : station en panne\n", s.Name(), now)
+	var bumped []chargeRequest
+	for i := range s.pumps {
+		if car := s.breakPump(i, now, 0); car != nil {
+			bumped = append(bumped, *car)
 		}
 	}
 	if len(bumped) > 0 {

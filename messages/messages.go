@@ -69,6 +69,12 @@ func (m ChargeFinishedMessage) ReplyFor() types.CarID {
 	return m.CarID
 }
 
+// panne ou réparation de toute une station en cours de simu (clic sur la station dans l'interface)
+// Broken à true : toutes les bornes cassent et restent cassées jusqu'à ce qu'on la répare
+type StationBreakdownMessage struct {
+	Broken bool
+}
+
 // voiture qui rapporte au tableau d'info l'état observé d'une station (mode relayé)
 type StationReportMessage struct {
 	ReporterCarID types.CarID

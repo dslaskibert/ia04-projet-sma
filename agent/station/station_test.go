@@ -537,6 +537,59 @@ func TestPanneEtReparation(t *testing.T) {
 	}
 }
 
+// Panne de toute la station depuis l'interface : les voitures branchées repassent en tête de file,
+// la station ne se répare pas toute seule, et la file repart quand on la répare
+func TestPanneDepuisLInterface(t *testing.T) {
+	s := NewStation(1, 0, 2, 60, 0.30)
+	reply := make(chan messages.StationReply, 4)
+	s.Inbox() <- arrivee(1, 30, reply)
+	s.Inbox() <- arrivee(2, 30, nil)
+	s.Inbox() <- arrivee(3, 30, nil)
+	tour(s, 1) // 1 et 2 branchées (1 kWh chacune en 1 min à 60 kW), 3 dans la file
+	reponses(reply)
+
+	s.Inbox() <- messages.StationBreakdownMessage{Broken: true}
+	tour(s, 2)
+	v := s.Snapshot()
+	if v.Status != StationOutOfService || v.FreePumps != 0 {
+		t.Fatalf("station %q avec %d bornes libres, attendu out_of_service et 0", v.Status, v.FreePumps)
+	}
+	if len(v.Queue) != 3 || v.Queue[0] != 1 || v.Queue[1] != 2 || v.Queue[2] != 3 {
+		t.Errorf("file = %v, attendu [1 2 3] (les voitures branchées passent devant)", v.Queue)
+	}
+	if s.StationInfo().Available {
+		t.Errorf("une station en panne ne doit pas être affichée comme disponible")
+	}
+	rep := reponses(reply)
+	if len(rep) != 1 {
+		t.Fatalf("la voiture 1 devrait être prévenue qu'elle est remise en file, reçu %d messages", len(rep))
+	}
+	if m, ok := rep[0].(messages.QueuePositionMessage); !ok || m.Position != 1 || m.EstimatedWaitTicks != -1 {
+		t.Errorf("message = %+v, attendu position 1 et -1 (pas de réparation prévue)", rep[0])
+	}
+
+	// pas de réparation toute seule, et plus rien n'est vendu
+	for tick := 3; tick <= 30; tick++ {
+		tour(s, types.SimTime(tick))
+	}
+	if v := s.Snapshot(); v.Status != StationOutOfService || !presque(v.EnergySoldKWh, 2) {
+		t.Errorf("au tour 30 : station %q, %.1f kWh vendus, attendu out_of_service et 2", v.Status, v.EnergySoldKWh)
+	}
+
+	s.Inbox() <- messages.StationBreakdownMessage{Broken: false}
+	tour(s, 31)
+	v = s.Snapshot()
+	if v.Status != StationOperational || v.Pumps[0].CarID != 1 || v.Pumps[1].CarID != 2 {
+		t.Errorf("après réparation : station %q, bornes %v, attendu operational avec 1 et 2", v.Status, v.Pumps)
+	}
+	if len(v.Queue) != 1 || v.Queue[0] != 3 {
+		t.Errorf("file = %v, attendu [3]", v.Queue)
+	}
+	if m, ok := reponses(reply)[0].(messages.QueuePositionMessage); !ok || m.Position != 0 {
+		t.Errorf("la voiture 1 devrait être prévenue qu'elle est rebranchée")
+	}
+}
+
 func TestSnapshotPendantLeTour(t *testing.T) {
 	s := NewStation(1, 0, 2, 50, 0.30)
 	s.SetPricing(PricingParams{Policy: PricingTatonnement, AdjustSpeed: 0.02, TargetOccupancy: 0.8, MinPrice: 0.15})
