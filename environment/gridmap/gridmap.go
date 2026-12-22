@@ -54,6 +54,7 @@ type GridMap struct {
 	edgeLength    float64
 	nodes         []gridNode
 	stations      []types.NodeID
+	disabled      map[[2]types.NodeID]bool // arêtes coupées
 }
 
 func NewGridMap(width, height int, edgeLength float64, stationPositions [][2]int) *GridMap {
@@ -121,6 +122,9 @@ func (m *GridMap) Edges(from types.NodeID) []environment.Edge {
 			continue
 		}
 		toID := types.NodeID(y2*m.width + x2)
+		if m.disabled[edgeKey(from, toID)] {
+			continue // arête coupée
+		}
 		edges = append(edges, &gridEdge{
 			from:   from,
 			to:     toID,
@@ -129,6 +133,41 @@ func (m *GridMap) Edges(from types.NodeID) []environment.Edge {
 	}
 
 	return edges
+}
+
+// normaliser une paire de noeuds pour une clé indépendante du sens
+func edgeKey(a, b types.NodeID) [2]types.NodeID {
+	if a <= b {
+		return [2]types.NodeID{a, b}
+	}
+	return [2]types.NodeID{b, a}
+}
+
+// Vérifier que a et b sont deux noeuds voisins
+func (m *GridMap) areAdjacent(a, b types.NodeID) bool {
+	if int(a) < 0 || int(a) >= len(m.nodes) || int(b) < 0 || int(b) >= len(m.nodes) {
+		return false
+	}
+	na, nb := m.nodes[a], m.nodes[b]
+	dx := na.x - nb.x
+	dy := na.y - nb.y
+	return (dx == 0 && (dy == 1 || dy == -1)) || (dy == 0 && (dx == 1 || dx == -1))
+}
+
+// Couper / rétablir l'arête (from, to)
+func (m *GridMap) SetEdgeDisabled(from, to types.NodeID, disabled bool) bool {
+	if !m.areAdjacent(from, to) {
+		return false
+	}
+	if disabled {
+		if m.disabled == nil {
+			m.disabled = make(map[[2]types.NodeID]bool)
+		}
+		m.disabled[edgeKey(from, to)] = true
+	} else {
+		delete(m.disabled, edgeKey(from, to))
+	}
+	return true
 }
 
 func (m *GridMap) Stations() []types.NodeID { // liste des noeuds stations

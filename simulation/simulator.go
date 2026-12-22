@@ -187,6 +187,12 @@ func (simu *Simu) RemoveCar(id types.CarID) {
 	simu.commands <- &cmdRemoveCar{id: id}
 }
 
+// Couper / rétablir une arête de la carte en cours de simu
+// Appliqué entre deux ticks comme SpawnCar
+func (simu *Simu) ToggleEdge(from, to types.NodeID, disabled bool) {
+	simu.commands <- &cmdToggleEdge{from: from, to: to, disabled: disabled}
+}
+
 // pour ajouter une voiture en direct entre deux ticks.
 type cmdSpawnCar struct {
 	factory func(id types.CarID) agent.Agent
@@ -253,6 +259,24 @@ func (c *cmdRemoveCar) apply(simu *Simu) {
 	delete(simu.carByID, c.id)
 
 	fmt.Printf("[simu] voiture ID %d retirée à chaud\n", c.id)
+}
+
+// couper ou rétablit une arête entre deux ticks
+type cmdToggleEdge struct {
+	from, to types.NodeID
+	disabled bool
+}
+
+func (c *cmdToggleEdge) apply(simu *Simu) {
+	if !simu.carte.SetEdgeDisabled(c.from, c.to, c.disabled) {
+		fmt.Printf("[simu] arête %d-%d introuvable, ignorée\n", c.from, c.to)
+		return
+	}
+	if c.disabled {
+		fmt.Printf("[simu] arête %d-%d coupée à chaud\n", c.from, c.to)
+	} else {
+		fmt.Printf("[simu] arête %d-%d rétablie à chaud\n", c.from, c.to)
+	}
 }
 
 // consomme toutes les commandes en attente et les applique dans l'ordre
