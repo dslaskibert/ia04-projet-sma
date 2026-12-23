@@ -66,6 +66,7 @@ type compiegneEdge struct {
 	from, to types.NodeID
 	length   float64
 	oneWay   bool
+	disabled bool // coupée
 }
 
 func (e *compiegneEdge) From() types.NodeID {
@@ -311,11 +312,36 @@ func (m *CompiegneMap) Edges(from types.NodeID) []environment.Edge {
 	if idx < 0 || idx >= len(m.adjacency) {
 		return nil
 	}
-	out := make([]environment.Edge, len(m.adjacency[idx]))
-	for i, e := range m.adjacency[idx] {
-		out[i] = e
+	out := make([]environment.Edge, 0, len(m.adjacency[idx]))
+	for _, e := range m.adjacency[idx] {
+		if e.disabled {
+			continue
+		}
+		out = append(out, e)
 	}
 	return out
+}
+
+// Couper / Rétablir l'arête (from, to)
+func (m *CompiegneMap) SetEdgeDisabled(from, to types.NodeID, disabled bool) bool {
+	found := false
+	if int(from) >= 0 && int(from) < len(m.adjacency) {
+		for _, e := range m.adjacency[from] {
+			if e.to == to {
+				e.disabled = disabled
+				found = true
+			}
+		}
+	}
+	if int(to) >= 0 && int(to) < len(m.adjacency) {
+		for _, e := range m.adjacency[to] {
+			if e.to == from {
+				e.disabled = disabled
+				found = true
+			}
+		}
+	}
+	return found
 }
 
 func (m *CompiegneMap) Stations() []types.NodeID {
@@ -392,6 +418,9 @@ func (m *CompiegneMap) ShortestPath(from types.NodeID, to types.NodeID) ([]types
 
 		// Dijkstra ne regarde que les arêtes sortantes : les sens uniques sont donc respectés automatiquement (pas de retour arrière possible)
 		for _, edge := range m.adjacency[uIndex] {
+			if edge.disabled {
+				continue
+			}
 			v := edge.To()
 			vIndex := int(v)
 			weight := edge.Length()

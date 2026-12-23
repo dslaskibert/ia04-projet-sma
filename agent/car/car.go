@@ -212,6 +212,7 @@ func (c *Car) moveNextNode() {
 			}
 		}
 		if !edgeFound {
+			c.path = nil // arête coupée donc force un recalcul de route au prochain tick
 			return
 		}
 		c.advanceFullEdge(nextNode, dist)
@@ -234,6 +235,7 @@ func (c *Car) moveNextNode() {
 			}
 		}
 		if !edgeFound {
+			c.path = nil // arête coupée donc force un recalcul de route au prochain tick
 			break
 		}
 
