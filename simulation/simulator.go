@@ -61,6 +61,9 @@ type Simu struct {
 	// compteur pour l'attribution des IDs des voitures spawnées à chaud
 	nextCarID types.CarID
 
+	// arêtes coupées en direct, pour les mettre dans le snapshot (clé : plus petit noeud d'abord)
+	disabledEdges map[[2]types.NodeID]bool
+
 	// pour que SetTickInterval soit appelé pendant Run sans data race.
 	// Délai réel entre deux ticks avec 0 = full speed pour les run dans le terminal
 	// En mode serveur HTTP le backend initialise à 100/500 ms pour que le frontend envoie des commandes entre deux ticks
@@ -81,8 +84,9 @@ func NewSimu(id string, carte environment.Map) *Simu {
 		carByID:     make(map[types.CarID]types.CarHandle),
 		snapshots:   make(chan api.SimulationSnapshot),
 		// Buffer de 64 commandes en attente sans bloquer
-		commands:  make(chan Command, 64),
-		nextCarID: 1,
+		commands:      make(chan Command, 64),
+		nextCarID:     1,
+		disabledEdges: make(map[[2]types.NodeID]bool),
 	}
 }
 
@@ -271,6 +275,15 @@ func (c *cmdToggleEdge) apply(simu *Simu) {
 	if !simu.carte.SetEdgeDisabled(c.from, c.to, c.disabled) {
 		fmt.Printf("[simu] arête %d-%d introuvable, ignorée\n", c.from, c.to)
 		return
+	}
+	key := [2]types.NodeID{c.from, c.to}
+	if c.to < c.from {
+		key = [2]types.NodeID{c.to, c.from}
+	}
+	if c.disabled {
+		simu.disabledEdges[key] = true
+	} else {
+		delete(simu.disabledEdges, key)
 	}
 	if c.disabled {
 		fmt.Printf("[simu] arête %d-%d coupée à chaud\n", c.from, c.to)
