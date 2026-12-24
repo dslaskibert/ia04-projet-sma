@@ -202,6 +202,15 @@ export interface SimulationEvent {
  * Contrat principal publié par le moteur après chaque tick (api.SimulationSnapshot).
  * La géométrie de la carte (MapDefinition) est volontairement transmise séparément.
  */
+/**
+ * Arête coupée en direct (api.DisabledEdge), donnée par ses deux noeuds.
+ * Coupée dans les deux sens : l'ordre de fromNodeId et toNodeId ne compte pas.
+ */
+export interface DisabledEdge {
+  fromNodeId: string;
+  toNodeId: string;
+}
+
 export interface SimulationSnapshot {
   simulation: SimulationState;
   cars: CarState[];
@@ -209,4 +218,6 @@ export interface SimulationSnapshot {
   electricity?: ElectricityState;
   metrics: SimulationMetrics;
   events: SimulationEvent[];
+  /** Absent quand aucune arête n'est coupée. */
+  disabledEdges?: DisabledEdge[];
 }
