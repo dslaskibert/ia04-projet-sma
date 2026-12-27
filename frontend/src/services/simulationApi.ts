@@ -1,19 +1,33 @@
 /**
- * Client HTTP minimal pour les trois endpoints du backend Go :
- * - POST /api/simulation : démarre une simulation avec config.Config (JSON PascalCase)
- * - GET  /api/map        : récupère la MapDefinition produite par le moteur (JSON camelCase)
- * - GET  /api/events     : URL du flux SSE de ResultatBackend
+ * Client HTTP minimal pour les endpoints du backend Go :
+ * - POST   /api/simulation                        : démarre une simulation (config.Config + tickIntervalMs optionnel)
+ * - POST   /api/simulation/speed                  : modifie l'intervalle entre ticks
+ * - POST   /api/simulation/infoboard              : modifie le mode de l'InfoBoard
+ * - POST   /api/simulation/cars                   : ajoute un véhicule
+ * - DELETE /api/simulation/cars/{id}              : supprime un véhicule
+ * - POST   /api/simulation/stations/{id}/breakdown: met en panne ou répare une station
+ * - POST   /api/simulation/edges                  : coupe ou rétablit une arête
+ * - GET    /api/map                               : récupère la MapDefinition
+ * - GET    /api/events                            : URL du flux SSE de ResultatBackend
  *
- * Source de vérité : backend/serveur.go et docs/integration_frontend.md.
+ * Source de vérité : backend/serveur.go.
  */
 
-import type { Config, MapDefinition } from '../types';
+import type { Config, InfoBoardMode, MapDefinition } from '../types';
 
 export const DEFAULT_BACKEND_URL = 'http://localhost:8080';
+export const DEFAULT_TICK_INTERVAL_MS = 250;
+export const MAX_TICK_INTERVAL_MS = 1000;
+
+export type ActiveInfoBoardMode = Exclude<InfoBoardMode, ''>;
 
 export interface BackendApiOptions {
   baseUrl?: string;
   fetchImpl?: typeof fetch;
+}
+
+export interface StartSimulationOptions extends BackendApiOptions {
+  tickIntervalMs?: number;
 }
 
 export class BackendApiError extends Error {
@@ -83,19 +97,93 @@ function isValidMapDefinition(value: unknown): value is MapDefinition {
   );
 }
 
-/**
- * Envoie la configuration complète au backend (POST /api/simulation).
- */
-export async function startSimulation(
-  config: Config,
+function assertValidTickIntervalMs(tickIntervalMs: number): void {
+  if (
+    !Number.isInteger(tickIntervalMs) ||
+    tickIntervalMs < 0 ||
+    tickIntervalMs > MAX_TICK_INTERVAL_MS
+  ) {
+    throw new BackendApiError(
+      `L’intervalle entre ticks doit être un entier compris entre 0 et ${MAX_TICK_INTERVAL_MS} ms.`,
+      null,
+    );
+  }
+}
+
+async function sendBackendRequest(
+  path: string,
+  init: RequestInit,
+  fallbackError: string,
   options?: BackendApiOptions,
-): Promise<{ status: string }> {
+): Promise<Response> {
   const baseUrl = getBackendBaseUrl(options?.baseUrl);
   const fetchFn = options?.fetchImpl ?? globalThis.fetch;
 
   let response: Response;
   try {
-    response = await fetchFn(`${baseUrl}/api/simulation`, {
+    response = await fetchFn(`${baseUrl}${path}`, init);
+  } catch {
+    throw new BackendApiError(
+      `Backend indisponible (${baseUrl}). Vérifiez que le serveur Go est démarré (go run ./cmd/serveur).`,
+      null,
+    );
+  }
+
+  if (!response.ok) {
+    const message = await extractBackendErrorMessage(
+      response,
+      `${fallbackError} (HTTP ${response.status}).`,
+    );
+    throw new BackendApiError(message, response.status);
+  }
+
+  return response;
+}
+
+async function readQueuedStatus(response: Response): Promise<{ status: string }> {
+  if (response.status !== 202) {
+    throw new BackendApiError(
+      `Réponse inattendue du backend (HTTP ${response.status}, attendu 202).`,
+      response.status,
+    );
+  }
+  let body: unknown;
+  try {
+    body = await response.json();
+  } catch {
+    throw new BackendApiError(
+      'Réponse invalide du backend (JSON illisible).',
+      response.status,
+    );
+  }
+  if (!isRecord(body) || body.status !== 'queued') {
+    throw new BackendApiError(
+      'Format de réponse invalide retourné par le backend.',
+      response.status,
+    );
+  }
+  return { status: body.status };
+}
+
+/**
+ * Envoie la configuration complète au backend (POST /api/simulation).
+ */
+export async function startSimulation(
+  config: Config,
+  options?: StartSimulationOptions,
+): Promise<{ status: string }> {
+  const baseUrl = getBackendBaseUrl(options?.baseUrl);
+  const fetchFn = options?.fetchImpl ?? globalThis.fetch;
+
+  let url = `${baseUrl}/api/simulation`;
+  if (options?.tickIntervalMs !== undefined) {
+    assertValidTickIntervalMs(options.tickIntervalMs);
+    url = `${url}?tickIntervalMs=${options.tickIntervalMs}`;
+  }
+
+  let response: Response;
+  try {
+    response = await fetchFn(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(config),
@@ -124,6 +212,181 @@ export async function startSimulation(
   } catch {
     return { status: 'started' };
   }
+}
+
+/**
+ * Modifie l'intervalle réel entre ticks pendant la simulation (POST /api/simulation/speed).
+ */
+export async function updateSimulationSpeed(
+  tickIntervalMs: number,
+  options?: BackendApiOptions,
+): Promise<{ tickIntervalMs: number }> {
+  assertValidTickIntervalMs(tickIntervalMs);
+  const response = await sendBackendRequest(
+    '/api/simulation/speed',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tickIntervalMs }),
+    },
+    'Impossible de modifier la vitesse de la simulation',
+    options,
+  );
+
+  if (response.status !== 200) {
+    throw new BackendApiError(
+      `Réponse inattendue du backend (HTTP ${response.status}, attendu 200).`,
+      response.status,
+    );
+  }
+  let body: unknown;
+  try {
+    body = await response.json();
+  } catch {
+    throw new BackendApiError(
+      'Réponse invalide lors de la modification de la vitesse (JSON illisible).',
+      response.status,
+    );
+  }
+  if (
+    !isRecord(body) ||
+    typeof body.tickIntervalMs !== 'number' ||
+    !Number.isInteger(body.tickIntervalMs) ||
+    body.tickIntervalMs < 0 ||
+    body.tickIntervalMs > MAX_TICK_INTERVAL_MS
+  ) {
+    throw new BackendApiError(
+      'Format de réponse invalide lors de la modification de la vitesse.',
+      response.status,
+    );
+  }
+  return { tickIntervalMs: body.tickIntervalMs };
+}
+
+/**
+ * Modifie le mode du tableau d'information pendant la simulation (POST /api/simulation/infoboard).
+ */
+export async function updateInfoBoardMode(
+  mode: ActiveInfoBoardMode,
+  options?: BackendApiOptions,
+): Promise<{ mode: ActiveInfoBoardMode }> {
+  const response = await sendBackendRequest(
+    '/api/simulation/infoboard',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode }),
+    },
+    'Impossible de modifier le mode du tableau d’information',
+    options,
+  );
+
+  if (response.status !== 200) {
+    throw new BackendApiError(
+      `Réponse inattendue du backend (HTTP ${response.status}, attendu 200).`,
+      response.status,
+    );
+  }
+  let body: unknown;
+  try {
+    body = await response.json();
+  } catch {
+    throw new BackendApiError(
+      'Réponse invalide lors de la modification du tableau d’information (JSON illisible).',
+      response.status,
+    );
+  }
+  if (
+    !isRecord(body) ||
+    (body.mode !== 'perfect' &&
+      body.mode !== 'delayed' &&
+      body.mode !== 'noisy' &&
+      body.mode !== 'relayed')
+  ) {
+    throw new BackendApiError(
+      'Format de réponse invalide lors de la modification du tableau d’information.',
+      response.status,
+    );
+  }
+  return { mode: body.mode };
+}
+
+/**
+ * Demande l'ajout d'un véhicule pendant la simulation (POST /api/simulation/cars).
+ * Commande asynchrone : le backend retourne 202 Accepted ({ status: "queued" }).
+ */
+export async function spawnSimulationCar(
+  options?: BackendApiOptions,
+): Promise<{ status: string }> {
+  const response = await sendBackendRequest(
+    '/api/simulation/cars',
+    { method: 'POST' },
+    'Impossible d’ajouter un véhicule',
+    options,
+  );
+  return readQueuedStatus(response);
+}
+
+/**
+ * Demande la suppression d'un véhicule pendant la simulation (DELETE /api/simulation/cars/{id}).
+ * Commande asynchrone : le backend retourne 202 Accepted ({ status: "queued" }).
+ */
+export async function removeSimulationCar(
+  carId: string,
+  options?: BackendApiOptions,
+): Promise<{ status: string }> {
+  const response = await sendBackendRequest(
+    `/api/simulation/cars/${encodeURIComponent(carId)}`,
+    { method: 'DELETE' },
+    'Impossible de supprimer le véhicule',
+    options,
+  );
+  return readQueuedStatus(response);
+}
+
+/**
+ * Met une station en panne ou la répare pendant la simulation (POST /api/simulation/stations/{id}/breakdown).
+ * Commande asynchrone : le backend retourne 202 Accepted ({ status: "queued" }).
+ */
+export async function setStationBreakdown(
+  stationId: string,
+  broken: boolean,
+  options?: BackendApiOptions,
+): Promise<{ status: string }> {
+  const response = await sendBackendRequest(
+    `/api/simulation/stations/${encodeURIComponent(stationId)}/breakdown`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ broken }),
+    },
+    'Impossible de modifier l’état de panne de la station',
+    options,
+  );
+  return readQueuedStatus(response);
+}
+
+/**
+ * Coupe ou rétablit une arête pendant la simulation (POST /api/simulation/edges).
+ * Commande asynchrone : le backend retourne 202 Accepted ({ status: "queued" }).
+ */
+export async function toggleSimulationEdge(
+  fromNodeId: string,
+  toNodeId: string,
+  disabled: boolean,
+  options?: BackendApiOptions,
+): Promise<{ status: string }> {
+  const response = await sendBackendRequest(
+    '/api/simulation/edges',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fromNodeId, toNodeId, disabled }),
+    },
+    'Impossible de modifier l’état de la voie',
+    options,
+  );
+  return readQueuedStatus(response);
 }
 
 /**

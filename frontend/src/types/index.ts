@@ -4,6 +4,7 @@ export type {
   CarState,
   CarStatus,
   CarStrategy,
+  DisabledEdge,
   ElectricityState,
   PumpState,
   PumpStatus,

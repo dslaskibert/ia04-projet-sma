@@ -14,6 +14,7 @@ import type {
   CarPosition,
   CarState,
   CarStatus,
+  DisabledEdge,
   ElectricityState,
   PumpState,
   PumpStatus,
@@ -251,6 +252,13 @@ function isValidSimulationEvent(value: unknown): value is SimulationEvent {
   );
 }
 
+function isValidDisabledEdge(value: unknown): value is DisabledEdge {
+  if (!isRecord(value)) {
+    return false;
+  }
+  return isString(value.fromNodeId) && isString(value.toNodeId);
+}
+
 function isValidSimulationState(value: unknown): value is SimulationState {
   if (!isRecord(value)) {
     return false;
@@ -423,6 +431,17 @@ export function validateSimulationSnapshot(
       error: 'Champ « events » manquant ou invalide dans le snapshot.',
     };
   }
+  if (
+    value.disabledEdges !== undefined &&
+    value.disabledEdges !== null &&
+    (!Array.isArray(value.disabledEdges) ||
+      !value.disabledEdges.every(isValidDisabledEdge))
+  ) {
+    return {
+      ok: false,
+      error: 'Champ « disabledEdges » invalide dans le snapshot.',
+    };
+  }
 
   const rawCars = (value.cars ?? []) as CarState[];
   const needsCarNorm = rawCars.some((c) => c.route === null);
@@ -460,6 +479,9 @@ export function validateSimulationSnapshot(
     ...(value.electricity ? { electricity: value.electricity } : {}),
     metrics: value.metrics,
     events: (value.events ?? []) as SimulationEvent[],
+    ...(Array.isArray(value.disabledEdges)
+      ? { disabledEdges: value.disabledEdges }
+      : {}),
   };
 
   return { ok: true, value: snapshot };
