@@ -10,6 +10,36 @@ import (
 	"github.com/dslaskibert/ia04-projet-sma/environment/gridmap"
 )
 
+// Une arête coupée en direct apparaît dans le snapshot du tick suivant, et disparaît quand on la rétablit
+func TestAretesCoupeesDansLeSnapshot(t *testing.T) {
+	// grille 2x2 : 0 - 1 en haut, 2 - 3 en bas
+	carte := gridmap.NewGridMap(2, 2, 100, nil)
+	simu := NewSimu("sim-test", carte)
+
+	simu.ToggleEdge(1, 0, true) // dans l'autre sens, ça doit donner la même arête 0-1
+	simu.ToggleEdge(0, 3, true) // pas une arête (diagonale) : ignorée
+	simu.SetObserver(func(s api.SimulationSnapshot) {
+		if s.Simulation.Tick == 1 {
+			simu.ToggleEdge(0, 1, false) // rétablie avant le tick 2
+		}
+	})
+
+	go simu.Run(context.Background(), 2)
+
+	var parTick [][]api.DisabledEdge
+	for snapshot := range simu.Snapshots() {
+		parTick = append(parTick, snapshot.DisabledEdges)
+	}
+
+	attendu := []api.DisabledEdge{{FromNodeID: "node-0", ToNodeID: "node-1"}}
+	if !reflect.DeepEqual(parTick[0], attendu) {
+		t.Errorf("tick 1 : arêtes coupées = %v, attendu %v", parTick[0], attendu)
+	}
+	if len(parTick[1]) != 0 {
+		t.Errorf("tick 2 : arêtes coupées = %v, attendu aucune", parTick[1])
+	}
+}
+
 func TestRunPublieTousLesSnapshotsDansLOrdre(t *testing.T) {
 	carte := gridmap.NewGridMap(1, 1, 100, nil)
 	simu := NewSimu("sim-test", carte)

@@ -11,6 +11,16 @@ type SimulationSnapshot struct {
 	Electricity *ElectricityState `json:"electricity,omitempty"`
 	Metrics     SimulationMetrics `json:"metrics"`
 	Events      []SimulationEvent `json:"events"`
+
+	// arêtes coupées en direct (ToggleEdge), absent si aucune
+	DisabledEdges []DisabledEdge `json:"disabledEdges,omitempty"`
+}
+
+// DisabledEdge : une arête coupée, donnée par ses deux noeuds (les mêmes IDs que dans MapEdge)
+// la rue est coupée dans les deux sens, donc l'ordre de from et to ne compte pas
+type DisabledEdge struct {
+	FromNodeID string `json:"fromNodeId"`
+	ToNodeID   string `json:"toNodeId"`
 }
 
 // SimulationState : état général de l'exécution

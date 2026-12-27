@@ -50,12 +50,38 @@ func (simu *Simu) buildSnapshot(tick int64, status api.SimulationStatus) api.Sim
 			Status:     status,
 			MapVersion: "v1",
 		},
-		Cars:        carStates,
-		Stations:    stationStates,
-		Electricity: simu.electricityState(),
-		Metrics:     metrics,
-		Events:      []api.SimulationEvent{}, // J3 liste vide
+		Cars:          carStates,
+		Stations:      stationStates,
+		Electricity:   simu.electricityState(),
+		Metrics:       metrics,
+		Events:        []api.SimulationEvent{}, // J3 liste vide
+		DisabledEdges: simu.disabledEdgesToAPI(),
 	}
+}
+
+// liste des arêtes coupées, triée pour un JSON déterministe
+func (simu *Simu) disabledEdgesToAPI() []api.DisabledEdge {
+	if len(simu.disabledEdges) == 0 {
+		return nil
+	}
+	keys := make([][2]types.NodeID, 0, len(simu.disabledEdges))
+	for k := range simu.disabledEdges {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		if keys[i][0] != keys[j][0] {
+			return keys[i][0] < keys[j][0]
+		}
+		return keys[i][1] < keys[j][1]
+	})
+	out := make([]api.DisabledEdge, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, api.DisabledEdge{
+			FromNodeID: fmt.Sprintf("node-%d", k[0]),
+			ToNodeID:   fmt.Sprintf("node-%d", k[1]),
+		})
+	}
+	return out
 }
 
 // convertit le Snapshot() d'une voiture vers le format du contrat (id deviennent str)

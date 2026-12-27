@@ -31,4 +31,6 @@ type Map interface {
 	RandomOriginDestination(rng *rand.Rand) (origin types.NodeID, destination types.NodeID) // trajet aléatoire entre deux noeuds du graphe
 	AllNodes() []Node
 	AllEdges() []Edge
+	// Couper (true) / rétablir (false) l'arête entre from et to et renvoie false si l'arête n'existe pas
+	SetEdgeDisabled(from, to types.NodeID, disabled bool) bool
 }
