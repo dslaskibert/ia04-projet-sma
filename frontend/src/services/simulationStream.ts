@@ -1,12 +1,10 @@
 /**
- * Service de réception SSE (Server-Sent Events) préparé pour l'intégration future
- * avec le backend Go.
+ * Service de réception SSE (Server-Sent Events) pour le flux /api/events
+ * exposé par le backend Go (backend/serveur.go).
  *
- * Point d'attention intégration :
- * La branche feat/backend n'expose pas encore d'endpoints HTTP/SSE définitifs.
- * Ce service ne fige donc aucune URL, aucun nom d'événement personnalisé ni aucun
- * identifiant de session côté serveur : ces paramètres restent injectables et
- * testables jusqu'à la finalisation du contrat réseau (étape 10).
+ * Désérialise et valide chaque message JSON reçu contre le contrat
+ * backend.ResultatBackend, puis transmet les résultats au hook de session
+ * en isolant chaque exécution via son identifiant local (runId).
  */
 
 import type {

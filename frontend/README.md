@@ -1,8 +1,8 @@
 # Frontend — Simulation IA04 (Véhicules électriques et bornes de recharge)
 
-Interface web React + TypeScript pour le projet multi-agents **IA04** (UTC), destinée à visualiser et piloter la simulation Go d'un réseau urbain de bornes de recharge.
+Interface web React + TypeScript pour le projet multi-agents **IA04** (UTC), permettant de configurer, lancer, piloter en temps réel et analyser la simulation Go d'un réseau urbain de bornes de recharge.
 
-> État actuel (**étape 10 — intégration complète du cycle de simulation**) : le frontend est connecté au serveur HTTP/SSE Go (`POST /api/simulation`, `GET /api/map`, `GET /api/events`) sur `http://localhost:8080` par défaut (surchargeable via `VITE_BACKEND_URL`). L'utilisateur configure les paramètres (préréglages ou configuration personnalisée), lance la simulation réelle sur le moteur Go, reçoit la `MapDefinition` et le flux SSE des `ResultatBackend` en temps réel, consulte les 51 indicateurs, inspecte véhicules et stations, navigue dans l'historique et exploite les graphiques et tableaux de la page **Résultats**. Les contrôles de lecture/pause/vitesse/réinitialisation pilotent uniquement la visualisation locale de l'historique reçu sans interrompre le moteur Go ni le flux SSE.
+Le frontend communique avec le serveur HTTP/SSE Go (`backend/serveur.go`) sur `http://localhost:8080` par défaut (surchargeable via `VITE_BACKEND_URL`).
 
 ## Technologies utilisées
 
@@ -29,46 +29,76 @@ npm install
 
 ## Exécution avec le backend Go
 
-1. Démarrer le serveur HTTP/SSE Go (écoute par défaut sur `http://localhost:8080`) :
+1. À la racine du dépôt, démarrer le serveur HTTP/SSE Go (écoute par défaut sur `http://localhost:8080`) :
    ```bash
    go run ./cmd/serveur
    ```
-2. Depuis le répertoire `frontend/`, démarrer l'interface React (port `5173`, autorisé par CORS) :
+2. Dans un second terminal, depuis le répertoire `frontend/`, démarrer l'interface React (port `5173`, autorisé par CORS) :
    ```bash
    npm run dev
    ```
-3. Ouvrir `http://localhost:5173`, choisir ou personnaliser une configuration dans l'onglet **Configuration**, puis cliquer sur **Lancer la simulation**.
+3. Ouvrir `http://localhost:5173`, choisir un scénario prédéfini ou personnaliser les paramètres dans l'onglet **Configuration**, puis cliquer sur **Lancer la simulation**.
 
-L'adresse du backend peut être modifiée sans changer le code via la variable d'environnement Vite `VITE_BACKEND_URL` (par défaut `http://localhost:8080`).
+L'adresse du backend peut être modifiée sans toucher au code via la variable d'environnement Vite `VITE_BACKEND_URL` (par défaut `http://localhost:8080`).
 
 ## Commandes disponibles
 
 Depuis le répertoire `frontend/` :
 
-- **Lancer en développement :**
-  ```bash
-  npm run dev
-  ```
-- **Vérifier les types TypeScript :**
-  ```bash
-  npm run typecheck
-  ```
-- **Exécuter le linter (ESLint) :**
-  ```bash
-  npm run lint
-  ```
-- **Exécuter les tests (Vitest) :**
-  ```bash
-  npm run test
-  ```
-- **Construire le build de production :**
-  ```bash
-  npm run build
-  ```
-- **Prévisualiser le build de production :**
-  ```bash
-  npm run preview
-  ```
+- **Lancer en développement :** `npm run dev`
+- **Vérifier les types TypeScript :** `npm run typecheck`
+- **Exécuter le linter (ESLint) :** `npm run lint`
+- **Exécuter les tests (Vitest) :** `npm run test`
+- **Construire le build de production :** `npm run build`
+- **Prévisualiser le build de production :** `npm run preview`
+
+## Fonctionnalités et contrôles
+
+### Vitesse du moteur et séparation temporelle
+
+- Sur le serveur HTTP, l'intervalle par défaut entre deux ticks est de **250 ms** (l'exécution en ligne de commande via `cmd/simulation` conserve un intervalle nul).
+- L'intervalle `tickIntervalMs` est configurable entre **0 et 1000 ms** avant le lancement et en cours de simulation (`0 ms` correspond à la vitesse maximale ; un tick représente toujours une minute simulée).
+- **Pendant la simulation**, la carte suit automatiquement le dernier snapshot reçu et seuls les contrôles temps réel du moteur sont accessibles (les contrôles de lecture locale de l'historique sont masqués).
+- **Après la fin (`completed`)**, les contrôles modifiant le moteur sont masqués/désactivés et les contrôles de lecture locale de l'historique sont libérés (**Lire / Pause**, **Tick suivant**, **Réinitialiser**, **Vitesse de lecture** locale sans requête HTTP, curseur de navigation temporelle).
+
+### Contrôles en temps réel pendant la simulation
+
+- **Vitesse du moteur** : sélecteur dans la barre d'outils (`1000`, `500`, `250`, `100`, `50`, `0 ms`).
+- **Tableau d'information (`InfoBoard`)** : sélecteur de mode (`perfect`, `delayed`, `noisy`, `relayed`). Les paramètres internes (`DelayTicks`, `NoiseQueueStd`, `NoisePriceStd`, `RelayRefreshTicks`) restent ceux définis au lancement ; un avertissement informatif s'affiche si `delayed` est sélectionné avec un délai initial de `0` tick ou si `noisy` est sélectionné avec des paramètres de bruit nuls.
+- **Ajout de véhicule** : bouton **Ajouter un véhicule** dans la barre d'outils (ajoute un véhicule par clic en réutilisant intégralement la configuration initiale de la simulation).
+- **Suppression de véhicule** : bouton **Supprimer le véhicule** dans l'inspecteur du véhicule sélectionné. L'action est désactivée lorsque le véhicule est en file d'attente (`queued`) ou en charge (`charging`).
+- **Panne et réparation de station** : boutons **Mettre en panne** et **Réparer** dans l'inspecteur de la station sélectionnée, tenant compte de l'état réel de la station et de ses bornes (y compris en cas de panne partielle de bornes).
+- **Coupure et réouverture de voies** : clic direct sur une route de la carte (`GridMap` ou `Compiègne`), puis bouton **Couper la route** ou **Rouvrir la route** dans l'inspecteur. La correspondance des arêtes est bidirectionnelle ; les voies coupées s'affichent en rouge pointillé (légende **Route coupée**) à partir du champ `disabledEdges` des snapshots sans modifier `MapDefinition`. Elles restent sélectionnables et sont également reflétées lors de la relecture de l'historique selon le snapshot consulté.
+
+### Statistiques et résultats pour une population dynamique
+
+- Les statistiques instantanées reflètent les agents présents dans le snapshot courant.
+- Les statistiques cumulées du backend conservent la contribution historique des véhicules retirés avant la fin de la simulation (temps cumulés d'attente/charge, distance totale, distance moyenne sur l'ensemble des véhicules distincts observés, nombre total de véhicules immobilisés).
+- Dans l'onglet **Résultats**, le tableau de comparaison entre véhicules et le sélecteur d'évolution individuelle incluent tous les véhicules ayant participé à la simulation à partir de leurs dernières statistiques connues ; les véhicules supprimés avant le dernier tick sont identifiés par le marqueur **Retiré** et aucune valeur n'est inventée pour les ticks antérieurs à leur création ou postérieurs à leur suppression.
+
+## Contrat HTTP / SSE
+
+Le frontend s'appuie sur les neuf routes exposées par `backend/serveur.go` :
+
+1. **`POST /api/simulation`** *(paramètre optionnel `?tickIntervalMs=0..1000`, défaut `250`)* : envoie `config.Config` en JSON PascalCase (`DisallowUnknownFields`) et démarre une simulation (`202 Accepted`, `{"status":"started"}`).
+2. **`POST /api/simulation/speed`** : modifie l'intervalle réel entre ticks (`{"tickIntervalMs": 250}` -> `200 OK`, `{"tickIntervalMs": 250}`).
+3. **`POST /api/simulation/infoboard`** : modifie le mode du tableau d'information (`{"mode": "delayed"}` -> `200 OK`, `{"mode": "delayed"}`).
+4. **`POST /api/simulation/cars`** : ajoute un véhicule selon la configuration initiale (`202 Accepted`, `{"status":"queued"}`).
+5. **`DELETE /api/simulation/cars/{id}`** : demande la suppression d'un véhicule (`202 Accepted`, `{"status":"queued"}`).
+6. **`POST /api/simulation/stations/{id}/breakdown`** : met en panne ou répare une station (`{"broken": true}` -> `202 Accepted`, `{"status":"queued"}`). `broken: true` met la station en panne ; `broken: false` la répare.
+7. **`POST /api/simulation/edges`** : coupe ou rétablit une arête de façon bidirectionnelle (`{"fromNodeId": "node-0", "toNodeId": "node-1", "disabled": true}` -> `202 Accepted`, `{"status":"queued"}`). `disabled: true` coupe la voie ; `disabled: false` la rétablit.
+8. **`GET /api/map`** : retourne la `MapDefinition` réelle en JSON camelCase (`version`, `nodes`, `edges`).
+9. **`GET /api/events`** : flux SSE standard (`text/event-stream`, événement `message`) émettant les `ResultatBackend` (`Snapshot` camelCase + 4 blocs statistiques PascalCase). Le flux se ferme à réception du statut `completed`. En cas de reconnexion sur la même exécution, l'historique est retransmis et dédupliqué par tick dans `src/utils/simulationHistory.ts`.
+
+Les opérations asynchrones (`202 Accepted`, `{"status":"queued"}`) sont mises en file côté moteur ; l'interface reflète uniquement l'état effectif confirmé par les snapshots SSE suivants. Toutes les routes de contrôle retournent `409 Conflict` une fois la simulation terminée.
+
+## Limitations connues
+
+- **Suppression d'un véhicule en file d'attente ou en charge** : le frontend désactive le bouton et le backend rejette la requête (`409 Conflict`) en s'appuyant sur le dernier snapshot reçu. Comme l'état d'un véhicule peut évoluer entre cette vérification et l'application de la commande au tick suivant, la protection définitive dépend du moteur (`cmdRemoveCar.apply` dans `simulation/simulator.go`).
+- **Canal de commandes du moteur (`simu.commands`)** : le canal de commandes du moteur a une capacité de 64 éléments et les appels `SpawnCar`, `RemoveCar` et `ToggleEdge` effectuent un envoi bloquant ; un afflux massif de commandes alors que le moteur est ralenti ou en fin d'exécution peut bloquer la requête correspondante.
+- **Absence de pause/reprise du moteur** : le moteur ne propose pas de commande de pause distante ; les contrôles **Lire / Pause** agissent uniquement sur la visualisation locale après la fin de la simulation.
+- **Double émission du dernier tick** : le dernier tick est émis en `running` puis en `completed` ; le backend et l'historique frontend dédupliquent ce tick pour éviter toute double comptabilisation.
+- **`TempsMoyenAttente` vs `TempsTotalAttente`** : `TempsMoyenAttente` porte sur les attentes terminées aux stations (`sum(TotalWaitingMin) / sum(CompletedWaits)`), tandis que `TempsTotalAttente` cumule les temps d'attente de l'ensemble des véhicules ayant participé à la simulation.
 
 ## Organisation du code
 
@@ -90,81 +120,73 @@ frontend/
     │   ├── charts/               # Graphiques SVG statiques sans animation (SimpleLineChart, SimpleBarChart)
     │   ├── config/               # Sections du formulaire de configuration (général, carte, véhicules, stations, réseau, tableau d'info)
     │   ├── results/              # Sections de la page Résultats (résumé, comparaison stations/véhicules, évolution individuelle)
-    │   ├── CarInspector.tsx      # Panneau d'inspection individuelle d'un véhicule (7 indicateurs backend)
+    │   ├── CarInspector.tsx      # Inspection d'un véhicule et suppression en cours de simulation
     │   ├── CumulativeStatsSection.tsx # Section réutilisable des 11 statistiques cumulées (StatistiquesCumulees)
     │   ├── Header.tsx            # En-tête et identification du projet
-    │   ├── HistoryNavigationBar.tsx # Barre de navigation temporelle dans l'historique des ticks
-    │   ├── InspectorPanel.tsx    # Orchestration de l'inspection (véhicule, station, état absent)
+    │   ├── HistoryNavigationBar.tsx # Barre de navigation temporelle dans l'historique (post-complétion)
+    │   ├── InspectorPanel.tsx    # Orchestration de l'inspection (véhicule, station, route, état absent)
     │   ├── InstantaneousStatsSection.tsx # Section réutilisable des 19 statistiques instantanées (Statistiques)
-    │   ├── Legend.tsx            # Légende des 6 états des véhicules
-    │   ├── MapCanvas.tsx         # Composant Canvas 2D réutilisable (zoom, pan, survol, sélection)
+    │   ├── Legend.tsx            # Légende des états des véhicules et des routes coupées
+    │   ├── MapCanvas.tsx         # Composant Canvas 2D réutilisable (zoom, pan, survol, sélection agents/routes)
     │   ├── MapPanel.tsx          # Panneau carte, contrôles cartographiques et légende
     │   ├── Navigation.tsx        # Navigation entre les trois pages principales
     │   ├── navigationItems.ts    # Définition des pages et entrées de navigation
-    │   ├── SimulationToolbar.tsx # Barre de contrôles et informations d'exécution
-    │   ├── StationInspector.tsx  # Panneau d'inspection individuelle d'une station (14 indicateurs backend)
+    │   ├── SimulationToolbar.tsx # Contrôles moteur temps réel (en cours) / lecture locale (après complétion)
+    │   ├── StationInspector.tsx  # Inspection d'une station et mise en panne / réparation en cours de simulation
     │   ├── StatsPanel.tsx        # Panneau latéral à onglets (Instantanées / Cumulées)
     │   └── carStatusMeta.ts      # Libellés et couleurs des statuts de véhicules
     ├── pages/
     │   ├── SimulationPage.tsx    # Page Simulation
-    │   ├── ConfigurationPage.tsx # Page Configuration (formulaire complet et validation locale)
+    │   ├── ConfigurationPage.tsx # Page Configuration (formulaire complet, vitesse initiale et validation locale)
     │   └── ResultsPage.tsx       # Page Résultats (résumé, graphiques SVG statiques, tableaux et évolution individuelle)
     ├── services/
-    │   ├── simulationApi.ts      # Client HTTP natif Fetch (POST /api/simulation, GET /api/map, URL /api/events)
-    │   ├── simulationApi.test.ts # Tests du client HTTP et de la gestion des erreurs (400, 404, 409, 422, réseau)
-    │   └── simulationStream.ts   # Service SSE natif EventSource (validation JSON ResultatBackend, isolation)
+    │   ├── simulationApi.ts      # Client HTTP Fetch pour les 8 routes REST et l'URL SSE
+    │   ├── simulationApi.test.ts # Tests du client HTTP, validation des réponses et gestion des erreurs
+    │   └── simulationStream.ts   # Service SSE EventSource (validation JSON ResultatBackend et disabledEdges)
     ├── utils/
-    │   ├── agentInspection.ts    # Sélection, résolution dans les snapshots et formatage d'inspection
+    │   ├── agentInspection.ts    # Sélection, résolution (véhicule, station, route) et formatage d'inspection
     │   ├── agentLayout.ts        # Positionnement visuel, associations bornes/files, orientation et hit targets
     │   ├── agentRenderer.ts      # Rendu Canvas 2D des véhicules et stations (avec survol et sélection)
-    │   ├── agents.test.ts        # Tests des agents, associations, lecture et compatibilité
-    │   ├── inspection.test.tsx   # Tests de détection, clic/glisser, inspection et statistiques backend
-    │   ├── reception.test.tsx    # Tests d'historique, ticks répétés, navigation temporelle et service SSE
-    │   ├── results.test.tsx      # Tests des séries temporelles, tris, recherche, évolution individuelle et page Résultats
-    │   ├── resultsData.ts        # Extraction pure des séries temporelles, comparaisons et évolutions individuelles
     │   ├── configPresets.ts      # Scénarios prédéfinis dérivés de configs/*.yaml
-    │   ├── configConversions.ts  # Conversions pourcentages <-> fractions sans bornage silencieux
+    │   ├── configConversions.ts  # Conversions pourcentages <-> fractions
     │   ├── validateConfig.ts     # Validation locale alignée sur config/config.go
-    │   ├── config.test.ts        # Tests des presets, conversions et validations
-    │   ├── mapGeometry.ts        # Bornes, indexation O(1), caméra et conversions monde <-> Canvas
-    │   ├── mapLoader.ts          # Chargement dynamique des fixtures et générateur temporaire de grille
-    │   ├── mapRenderer.ts        # Rendu Canvas 2D des voies (Path2D mis en cache)
-    │   ├── map.test.ts           # Tests de géométrie, caméra, fixtures et génération de grille
+    │   ├── mapGeometry.ts        # Bornes, indexation, caméra, conversions monde <-> Canvas et détection d'arêtes
+    │   ├── mapLoader.ts          # Chargement des fixtures de test et génération de grille
+    │   ├── mapRenderer.ts        # Rendu Canvas 2D des voies et surcouche des routes coupées
+    │   ├── resultsData.ts        # Séries temporelles, comparaisons, évolutions individuelles et historique des véhicules
     │   ├── simulationHistory.ts  # Historique ordonné, déduplication des ticks répétés et navigation temporelle
-    │   ├── snapshotPlayback.ts   # Chargement dynamique des ResultatBackend de démo et compatibilité
-    │   ├── statistics.test.tsx   # Tests des 51 indicateurs, formatage français et synchronisation historique
-    │   └── statsFormatting.ts    # Formatage numérique français et unités (kWh, km, min, %, €, €/kWh)
+    │   ├── snapshotPlayback.ts   # Chargement des fixtures de test et vitesses de lecture locale
+    │   ├── statsFormatting.ts    # Formatage numérique français et unités (kWh, km, min, %, €, €/kWh)
+    │   └── *.test.ts(x)          # Tests unitaires Vitest
     ├── hooks/
-    │   └── useSimulationResults.ts # Hook unifié (cycle HTTP/SSE complet, historique partagé et visualisation locale)
+    │   └── useSimulationResults.ts # Hook unifié (cycle HTTP/SSE, contrôles temps réel, historique et lecture locale)
     ├── mocks/
     │   ├── contracts.fixture.ts  # Fixtures statiques de test
     │   ├── maps/                 # Fixtures MapDefinition utilisées uniquement par les tests unitaires
     │   └── demos/                # Fixtures ResultatBackend utilisées uniquement par les tests unitaires
     ├── styles/
     │   ├── fonts.css             # Déclarations @font-face (GitLab Sans locale)
-    │   ├── tokens.css            # Variables CSS (palette, typographie, dimensions V4)
-    │   └── app.css               # Styles globaux et mise en page conventionnelle
+    │   ├── tokens.css            # Variables CSS (palette, typographie, dimensions)
+    │   └── app.css               # Styles globaux et mise en page
     ├── types/
-    │   ├── snapshot.ts           # Contrats issus de api/types.go (SimulationSnapshot, agents, métriques)
-    │   ├── map.ts                # Contrats de carte (MapDefinition, MapNode, MapEdge), indépendants des snapshots
-    │   ├── backend.ts            # Contrats issus de backend/ (ResultatBackend, Statistiques, StatistiquesCumulees, StatistiquesVoiture, StatistiquesStation)
+    │   ├── snapshot.ts           # Contrats issus de api/types.go (SimulationSnapshot, agents, disabledEdges, métriques)
+    │   ├── map.ts                # Contrats de carte (MapDefinition, MapNode, MapEdge)
+    │   ├── backend.ts            # Contrats issus de backend/ (ResultatBackend et blocs statistiques)
     │   ├── config.ts             # Contrats issus de config/config.go (Config et sous-structures)
     │   ├── index.ts              # Point d'entrée unique des types
     │   └── contracts.test.ts     # Tests de cohérence des contrats et fixtures
-    ├── App.tsx                   # Orchestration simple de la navigation
-    ├── App.test.tsx              # Tests de structure visuelle et de navigation
+    ├── App.tsx                   # Orchestration de la navigation et de la configuration
+    ├── App.test.tsx              # Tests de structure visuelle, navigation et contrôles
     └── main.tsx                  # Point de montage React
 ```
 
-## Origine et régénération des fixtures cartographiques
+## Origine des fixtures de test et références Go
 
-Les trois fixtures stockées dans `src/mocks/maps/` (`minimal.map.json`, `compiegne-center.map.json`, `compiegne-large.map.json`) sont issues directement de `simu.MapDefinition()` via le mécanisme existant dans `cmd/simulation/main.go` (option `-snapshots=true`, écriture de `snapshots/map.json`), puis compactées sans aucune modification des données.
+- Les fixtures dans `src/mocks/maps/` et `src/mocks/demos/` sont utilisées exclusivement par les tests unitaires et proviennent de sorties réelles du moteur Go (`simu.MapDefinition()` et `backend.ConsommerSnapshots`).
+- Les données géographiques de Compiègne proviennent d'**OpenStreetMap** (licence **ODbL 1.0**, `© Contributeurs OpenStreetMap`, https://www.openstreetmap.org/copyright).
+- Les types TypeScript sont alignés directement sur `api/types.go`, `config/config.go`, `simulation/snapshot.go`, `simulation/simulator.go` et le package `backend/`.
 
-Les données géographiques des deux cartes de Compiègne proviennent d'**OpenStreetMap** (licence **ODbL 1.0**, `© Contributeurs OpenStreetMap`, https://www.openstreetmap.org/copyright), mentionnée discrètement dans l'interface lors de l'affichage de ces deux cartes.
-
-Les séquences de démonstration dans `src/mocks/demos/` (`minimal.results.json`, `experience.results.json`, `compiegne-large.results.json`) contiennent des résultats complets `ResultatBackend` obtenus en passant les snapshots réels du moteur Go directement dans `backend.ConsommerSnapshots` (branche `feat/backend`), sans modification des valeurs produites ni duplication des snapshots. Pour éviter de versionner plusieurs dizaines de mégaoctets, les séquences de Compiègne correspondent aux 25 premiers ticks réels (+ résultat terminal `completed`), tout en conservant l'intégralité de la flotte et des stations des scénarios d'origine (80 véhicules / 4 stations et 150 véhicules / 8 stations).
-
-Pour les régénérer depuis la racine du dépôt :
+Pour régénérer les fixtures cartographiques depuis la racine du dépôt :
 
 ```bash
 go run ./cmd/simulation -config configs/minimal.yaml -snapshots=true
@@ -176,30 +198,3 @@ go run ./cmd/simulation -config configs/experience.yaml -snapshots=true
 go run ./cmd/simulation -config configs/compiegne_large.yaml -snapshots=true
 # Copier et compacter snapshots/map.json vers frontend/src/mocks/maps/compiegne-large.map.json
 ```
-
-## Références aux contrats Go
-
-Les types TypeScript sont directement dérivés des structures Go existantes dans le projet :
-
-- **Snapshots et carte** : `api/types.go`, `simulation/snapshot.go`, `simulation/simulator.go` (et la spécification de référence `Struct_GO_IA04.pdf`).
-  - `MapDefinition` reste séparé de `SimulationSnapshot`, conformément au contrat : la géométrie est chargée indépendamment des snapshots périodiques.
-  - Les coordonnées de `MapNode` (`x`, `y`) sont exprimées en mètres dans le référentiel local de la carte (`GridMap` ou projection équirectangulaire pour `CompiegneMap`).
-  - Les longueurs d'arêtes (`MapEdge.lengthKm`) et distances (`CarState.distanceKm`) sont en kilomètres ; les énergies en `kWh` ; les puissances en `kW` ; les prix en `€/kWh` ; les durées en minutes simulées (1 tick = 1 minute).
-- **Statistiques et sortie backend** : `backend/snapshots.go`, `backend/statistiques.go`, `backend/statistiques_cumulees.go`, `backend/statistiques_voitures.go` et `backend/statistiques_stations.go` (branche `feat/backend`).
-  - Les 51 indicateurs répartis dans `ResultatBackend` (`Statistiques`, `StatistiquesCumulees`, `StatistiquesVoitures`, `StatistiquesStations`) correspondent exactement aux structures Go, sans indicateur inventé.
-- **Configuration** : `config/config.go` et scénarios de référence dans `configs/` (`minimal.yaml`, `experience.yaml`, `compiegne_large.yaml`).
-
-## Contrat HTTP/SSE intégré (étape 10)
-
-Le frontend communique directement avec les trois routes exposées par `backend/serveur.go` (documentées dans `docs/integration_frontend.md`) :
-
-1. **`POST /api/simulation`** : envoie `config.Config` en JSON **PascalCase** (`DisallowUnknownFields` côté Go) ; retourne `202 Accepted` (`{"status":"started"}`) ou une erreur JSON `{"error":"..."}` (`400`, `409`, `422`).
-2. **`GET /api/map`** : retourne la `MapDefinition` réelle en JSON **camelCase** (`version`, `nodes`, `edges`).
-3. **`GET /api/events`** : flux SSE standard (`text/event-stream`, événement `message`) émettant des `ResultatBackend` complets (`Snapshot` camelCase + 4 blocs statistiques PascalCase). Le flux se ferme automatiquement dès réception du statut `completed`. En cas de reconnexion sur la même exécution, l'historique complet est retransmis et dédupliqué par tick dans `src/utils/simulationHistory.ts`.
-
-### Notes connues côté moteur/backend
-
-- `simulation/simulator.go` démarre les ticks à `1`, fige `MapVersion` à `"v1"` et `MapEdge.Directed` à `false`.
-- Le dernier tick est émis deux fois (`running` puis `completed`) ; l'historique remplace l'entrée correspondante sans dupliquer le tick.
-- L'API ne propose pas de pause, d'arrêt ou de reprise distante du moteur : les boutons **Lire / Pause / Tick suivant / Réinitialiser / Vitesse** de la page **Simulation** contrôlent uniquement la visualisation locale de l'historique reçu.
-- `TempsMoyenAttente` porte uniquement sur les sessions d'attente terminées aux stations (`sum(TotalWaitingMin) / sum(CompletedWaits)`), tandis que `TempsTotalAttente` additionne les attentes cumulées de tous les véhicules (y compris en cours).
