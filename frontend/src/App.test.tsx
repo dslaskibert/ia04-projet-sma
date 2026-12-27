@@ -38,6 +38,7 @@ describe('Structure visuelle, navigation et configuration', () => {
     for (const item of CAR_STATUS_ITEMS) {
       expect(html).toContain(item.label);
     }
+    expect(html).toContain('Route coupée');
   });
 
   it('désactive les contrôles pendant le chargement initial avant disponibilité des snapshots', () => {
@@ -176,12 +177,23 @@ describe('Structure visuelle, navigation et configuration', () => {
         map: minimalMapDefinition,
         mapTitle: 'Grille simple',
         scenarioLabel: 'Grille simple',
+        infoBoardConfig: {
+          Mode: 'perfect',
+          DelayTicks: 0,
+          NoiseQueueStd: 0,
+          NoisePriceStd: 0,
+          RelayRefreshTicks: 0,
+        },
       },
       isStarting: false,
       isBackendRunning: true,
       startError: null,
       engineTickIntervalMs: 500,
       isUpdatingSpeed: false,
+      infoBoardMode: 'perfect',
+      isUpdatingInfoBoard: false,
+      isSpawningCar: false,
+      isMutatingSelection: false,
       controlError: null,
       streamStatus: 'open',
       streamError: null,
@@ -219,6 +231,11 @@ describe('Structure visuelle, navigation et configuration', () => {
       followLatest: () => undefined,
       launchSimulation: async () => true,
       changeEngineSpeed: async () => true,
+      changeInfoBoardMode: async () => true,
+      addCar: async () => true,
+      removeCar: async () => true,
+      changeStationBreakdown: async () => true,
+      toggleEdge: async () => true,
       reconnectStream: () => undefined,
       clearStartError: () => undefined,
       connectBackendStream: () => undefined,
@@ -226,11 +243,17 @@ describe('Structure visuelle, navigation et configuration', () => {
       ingestBackendResult: () => undefined,
     };
 
-    // Pendant la simulation : seul le sélecteur de vitesse du moteur est visible
+    // Pendant la simulation : contrôles temps réel visibles, lecture locale masquée
     const runningHtml = renderToStaticMarkup(
       <SimulationPage results={baseController} />,
     );
     expect(runningHtml).toContain('Vitesse du moteur');
+    expect(runningHtml).toContain('Tableau d’info');
+    expect(runningHtml).toContain('Parfait (perfect)');
+    expect(runningHtml).toContain('Retardé (delayed)');
+    expect(runningHtml).toContain('Bruité (noisy)');
+    expect(runningHtml).toContain('Relayé (relayed)');
+    expect(runningHtml).toContain('Ajouter un véhicule');
     expect(runningHtml).toContain('1000 ms (très lent)');
     expect(runningHtml).toContain('500 ms (lent)');
     expect(runningHtml).toContain('250 ms (normal)');
@@ -242,6 +265,63 @@ describe('Structure visuelle, navigation et configuration', () => {
     expect(runningHtml).not.toContain('Réinitialiser');
     expect(runningHtml).not.toContain('Vitesse de lecture');
     expect(runningHtml).not.toContain('Navigation dans l’historique des ticks');
+
+    // Avertissements InfoBoard delayed (DelayTicks=0) et noisy (paramètres à 0) basés sur la config initiale
+    const delayedWarningHtml = renderToStaticMarkup(
+      <SimulationPage
+        results={{
+          ...baseController,
+          infoBoardMode: 'delayed',
+        }}
+      />,
+    );
+    expect(delayedWarningHtml).toContain('délai configuré de 0 tick');
+
+    const noisyAllZeroHtml = renderToStaticMarkup(
+      <SimulationPage
+        results={{
+          ...baseController,
+          infoBoardMode: 'noisy',
+        }}
+      />,
+    );
+    expect(noisyAllZeroHtml).toContain('paramètres de bruit nuls');
+
+    const noisyPriceOnlyZeroHtml = renderToStaticMarkup(
+      <SimulationPage
+        results={{
+          ...baseController,
+          infoBoardMode: 'noisy',
+          activeRun: {
+            ...baseController.activeRun!,
+            infoBoardConfig: {
+              ...baseController.activeRun!.infoBoardConfig,
+              NoiseQueueStd: 1.5,
+              NoisePriceStd: 0,
+            },
+          },
+        }}
+      />,
+    );
+    expect(noisyPriceOnlyZeroHtml).toContain('bruit de prix nul');
+
+    const noisyConfiguredHtml = renderToStaticMarkup(
+      <SimulationPage
+        results={{
+          ...baseController,
+          infoBoardMode: 'noisy',
+          activeRun: {
+            ...baseController.activeRun!,
+            infoBoardConfig: {
+              ...baseController.activeRun!.infoBoardConfig,
+              NoiseQueueStd: 1.5,
+              NoisePriceStd: 0.05,
+            },
+          },
+        }}
+      />,
+    );
+    expect(noisyConfiguredHtml).not.toContain('aucune perturbation');
 
     // Requête en cours et erreur HTTP : sélecteur désactivé et message d'erreur affiché
     const pendingErrorHtml = renderToStaticMarkup(
@@ -256,7 +336,7 @@ describe('Structure visuelle, navigation et configuration', () => {
     expect(pendingErrorHtml).toContain('<select disabled=""');
     expect(pendingErrorHtml).toContain('la simulation est terminée');
 
-    // Après complétion : contrôles de lecture locale et historique libérés, vitesse moteur masquée
+    // Après complétion : contrôles de lecture locale et historique libérés, contrôles moteur masqués
     const completedHistory = appendSimulationResult(
       history,
       entryFromBackendResult({
@@ -285,6 +365,8 @@ describe('Structure visuelle, navigation et configuration', () => {
       />,
     );
     expect(completedHtml).not.toContain('Vitesse du moteur');
+    expect(completedHtml).not.toContain('Tableau d’info');
+    expect(completedHtml).not.toContain('Ajouter un véhicule');
     expect(completedHtml).toContain('▶ Lire');
     expect(completedHtml).toContain('Réinitialiser');
     expect(completedHtml).toContain('Vitesse de lecture');

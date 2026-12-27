@@ -8,6 +8,7 @@ import type {
   CarState,
   CarStatus,
   CarStrategy,
+  MapEdge,
   PumpStatus,
   SimulationSnapshot,
   StationState,
@@ -15,13 +16,14 @@ import type {
   StatistiquesStation,
   StatistiquesVoiture,
 } from '../types';
+import { isEdgeDisabled, isSameEdge } from './mapGeometry';
 
-export type AgentKind = 'car' | 'station';
+export type AgentKind = 'car' | 'station' | 'edge';
 
-export interface AgentSelection {
-  kind: AgentKind;
-  id: string;
-}
+export type AgentSelection =
+  | { kind: 'car'; id: string }
+  | { kind: 'station'; id: string }
+  | { kind: 'edge'; id: string; fromNodeId: string; toNodeId: string };
 
 export type ResolvedSelection =
   | { status: 'none' }
@@ -30,6 +32,11 @@ export type ResolvedSelection =
       status: 'station';
       station: StationState;
       stats: StatistiquesStation | null;
+    }
+  | {
+      status: 'edge';
+      edge: MapEdge;
+      disabled: boolean;
     }
   | { status: 'missing'; selection: AgentSelection };
 
@@ -70,10 +77,13 @@ export function areAgentSelectionsEqual(
   if (a === b) {
     return true;
   }
-  if (!a || !b) {
+  if (!a || !b || a.kind !== b.kind) {
     return false;
   }
-  return a.kind === b.kind && a.id === b.id;
+  if (a.kind === 'edge' && b.kind === 'edge') {
+    return isSameEdge(a.fromNodeId, a.toNodeId, b.fromNodeId, b.toNodeId);
+  }
+  return a.id === b.id;
 }
 
 /**
@@ -119,9 +129,32 @@ export function resolveSelectedAgent(
   snapshot: SimulationSnapshot | null,
   carStatsList?: readonly StatistiquesVoiture[] | null,
   stationStatsList?: readonly StatistiquesStation[] | null,
+  mapEdges?: readonly MapEdge[] | null,
 ): ResolvedSelection {
   if (!selection) {
     return { status: 'none' };
+  }
+  if (selection.kind === 'edge') {
+    const edge = mapEdges?.find((item) =>
+      isSameEdge(
+        item.fromNodeId,
+        item.toNodeId,
+        selection.fromNodeId,
+        selection.toNodeId,
+      ),
+    );
+    if (!edge) {
+      return { status: 'missing', selection };
+    }
+    return {
+      status: 'edge',
+      edge,
+      disabled: isEdgeDisabled(
+        edge.fromNodeId,
+        edge.toNodeId,
+        snapshot?.disabledEdges,
+      ),
+    };
   }
   if (!snapshot) {
     return { status: 'missing', selection };

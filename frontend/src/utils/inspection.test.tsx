@@ -1,7 +1,10 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { InspectorPanel } from '../components/InspectorPanel';
-import { minimalSnapshot } from '../mocks/contracts.fixture';
+import {
+  minimalMapDefinition,
+  minimalSnapshot,
+} from '../mocks/contracts.fixture';
 import type {
   SimulationSnapshot,
   StatistiquesStation,
@@ -230,5 +233,180 @@ describe('Résolution de la sélection entre snapshots et panneaux d’inspectio
     );
     expect(html).toContain('car-99');
     expect(html).toContain('n’est plus présent dans le snapshot courant');
+  });
+
+  it('gère les actions temps réel dans les inspecteurs (suppression voiture, pannes station, coupure route)', () => {
+    // 1. Véhicule en circulation : suppression active pendant la simulation, absente après complétion
+    const movingCarResolved = resolveSelectedAgent(
+      { kind: 'car', id: 'car-1' },
+      minimalSnapshot,
+    );
+    const movingActiveHtml = renderToStaticMarkup(
+      <InspectorPanel
+        resolved={movingCarResolved}
+        canControl={true}
+        onRemoveCar={() => undefined}
+      />,
+    );
+    expect(movingActiveHtml).toContain('Supprimer le véhicule');
+    expect(movingActiveHtml).not.toContain('disabled=""');
+
+    const movingCompletedHtml = renderToStaticMarkup(
+      <InspectorPanel
+        resolved={movingCarResolved}
+        canControl={false}
+        onRemoveCar={() => undefined}
+      />,
+    );
+    expect(movingCompletedHtml).toContain('car-1');
+    expect(movingCompletedHtml).not.toContain('Supprimer le véhicule');
+
+    // 2. Véhicule en charge et en file d'attente : bouton désactivé + explication en français
+    const chargingHtml = renderToStaticMarkup(
+      <InspectorPanel
+        resolved={resolveSelectedAgent(
+          { kind: 'car', id: 'car-2' },
+          minimalSnapshot,
+        )}
+        canControl={true}
+        onRemoveCar={() => undefined}
+      />,
+    );
+    expect(chargingHtml).toContain('disabled=""');
+    expect(chargingHtml).toContain('tant que le véhicule est en charge');
+
+    const queuedHtml = renderToStaticMarkup(
+      <InspectorPanel
+        resolved={resolveSelectedAgent(
+          { kind: 'car', id: 'car-3' },
+          minimalSnapshot,
+        )}
+        canControl={true}
+        onRemoveCar={() => undefined}
+      />,
+    );
+    expect(queuedHtml).toContain('disabled=""');
+    expect(queuedHtml).toContain('en file d’attente');
+
+    // 3. Station opérationnelle avec borne partiellement en panne : les deux actions sont disponibles
+    const partialStationHtml = renderToStaticMarkup(
+      <InspectorPanel
+        resolved={resolveSelectedAgent(
+          { kind: 'station', id: 'station-1' },
+          minimalSnapshot,
+        )}
+        canControl={true}
+        onSetStationBreakdown={() => undefined}
+      />,
+    );
+    expect(partialStationHtml).toContain('Mettre en panne');
+    expect(partialStationHtml).toContain('Réparer');
+    expect(partialStationHtml).not.toContain('disabled=""');
+
+    // Station hors service (toutes bornes avariées) : seul "Réparer" est actif
+    const brokenSnapshot: SimulationSnapshot = {
+      ...minimalSnapshot,
+      stations: [
+        {
+          ...minimalSnapshot.stations[0],
+          status: 'out_of_service',
+          pumps: minimalSnapshot.stations[0].pumps.map((p) => ({
+            ...p,
+            status: 'broken',
+          })),
+        },
+      ],
+    };
+    const brokenStationHtml = renderToStaticMarkup(
+      <InspectorPanel
+        resolved={resolveSelectedAgent(
+          { kind: 'station', id: 'station-1' },
+          brokenSnapshot,
+        )}
+        canControl={true}
+        onSetStationBreakdown={() => undefined}
+      />,
+    );
+    expect(brokenStationHtml).toContain('disabled="">Mettre en panne');
+    expect(brokenStationHtml).toContain('>Réparer</button>');
+
+    // Après complétion, inspection conservée sans boutons d'action
+    const completedStationHtml = renderToStaticMarkup(
+      <InspectorPanel
+        resolved={resolveSelectedAgent(
+          { kind: 'station', id: 'station-1' },
+          brokenSnapshot,
+        )}
+        canControl={false}
+        onSetStationBreakdown={() => undefined}
+      />,
+    );
+    expect(completedStationHtml).toContain('station-1');
+    expect(completedStationHtml).not.toContain('Mettre en panne');
+    expect(completedStationHtml).not.toContain('Réparer');
+
+    // 4. Voie ouverte puis coupée (correspondance bidirectionnelle sur disabledEdges)
+    const edgeSelection = {
+      kind: 'edge' as const,
+      id: 'edge-0',
+      fromNodeId: 'node-1',
+      toNodeId: 'node-0',
+    };
+    const openEdge = resolveSelectedAgent(
+      edgeSelection,
+      minimalSnapshot,
+      null,
+      null,
+      minimalMapDefinition.edges,
+    );
+    expect(openEdge.status).toBe('edge');
+    if (openEdge.status === 'edge') {
+      expect(openEdge.disabled).toBe(false);
+    }
+    const openEdgeHtml = renderToStaticMarkup(
+      <InspectorPanel
+        resolved={openEdge}
+        canControl={true}
+        onToggleEdge={() => undefined}
+      />,
+    );
+    expect(openEdgeHtml).toContain('Ouverte');
+    expect(openEdgeHtml).toContain('Couper la route');
+
+    const disabledEdgeSnapshot: SimulationSnapshot = {
+      ...minimalSnapshot,
+      disabledEdges: [{ fromNodeId: 'node-0', toNodeId: 'node-1' }],
+    };
+    const disabledEdge = resolveSelectedAgent(
+      edgeSelection,
+      disabledEdgeSnapshot,
+      null,
+      null,
+      minimalMapDefinition.edges,
+    );
+    expect(disabledEdge.status).toBe('edge');
+    if (disabledEdge.status === 'edge') {
+      expect(disabledEdge.disabled).toBe(true);
+    }
+    const disabledEdgeHtml = renderToStaticMarkup(
+      <InspectorPanel
+        resolved={disabledEdge}
+        canControl={true}
+        onToggleEdge={() => undefined}
+      />,
+    );
+    expect(disabledEdgeHtml).toContain('Coupée');
+    expect(disabledEdgeHtml).toContain('Rouvrir la route');
+
+    // Après complétion : la route reste inspectable mais sans bouton d'action
+    const completedEdgeHtml = renderToStaticMarkup(
+      <InspectorPanel
+        resolved={disabledEdge}
+        canControl={false}
+        onToggleEdge={() => undefined}
+      />,
+    );
+    expect(completedEdgeHtml).toContain('Coupée');
+    expect(completedEdgeHtml).not.toContain('Rouvrir la route');
   });
 });

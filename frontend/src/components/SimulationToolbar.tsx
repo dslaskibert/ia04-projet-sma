@@ -2,18 +2,36 @@ import {
   DEFAULT_TICK_INTERVAL_MS,
   ENGINE_SPEED_OPTIONS,
 } from '../services/simulationApi';
-import type { EngineTickIntervalMs } from '../services/simulationApi';
+import type {
+  ActiveInfoBoardMode,
+  EngineTickIntervalMs,
+} from '../services/simulationApi';
 import { PLAYBACK_SPEEDS } from '../utils/snapshotPlayback';
 import type {
   PlaybackSpeedMs,
   PlaybackStatus,
 } from '../utils/snapshotPlayback';
 
+const INFOBOARD_MODE_OPTIONS: readonly {
+  value: ActiveInfoBoardMode;
+  label: string;
+}[] = [
+  { value: 'perfect', label: 'Parfait (perfect)' },
+  { value: 'delayed', label: 'Retardé (delayed)' },
+  { value: 'noisy', label: 'Bruité (noisy)' },
+  { value: 'relayed', label: 'Relayé (relayed)' },
+];
+
 interface SimulationToolbarProps {
   isBackendRunning?: boolean;
   engineTickIntervalMs?: EngineTickIntervalMs;
   isUpdatingSpeed?: boolean;
   onEngineSpeedChange?: (tickIntervalMs: EngineTickIntervalMs) => void;
+  infoBoardMode?: ActiveInfoBoardMode;
+  isUpdatingInfoBoard?: boolean;
+  onInfoBoardModeChange?: (mode: ActiveInfoBoardMode) => void;
+  isSpawningCar?: boolean;
+  onAddCar?: () => void;
   available?: boolean;
   playbackStatus?: PlaybackStatus;
   viewedIndex?: number;
@@ -27,7 +45,7 @@ interface SimulationToolbarProps {
 }
 
 /**
- * Pendant l'exécution : contrôle uniquement la vitesse réelle du moteur.
+ * Pendant l'exécution : contrôles en temps réel du moteur (vitesse, InfoBoard, ajout de véhicule).
  * Après la fin : contrôle uniquement la visualisation locale de l'historique reçu.
  */
 export function SimulationToolbar({
@@ -35,6 +53,11 @@ export function SimulationToolbar({
   engineTickIntervalMs = DEFAULT_TICK_INTERVAL_MS,
   isUpdatingSpeed = false,
   onEngineSpeedChange,
+  infoBoardMode = 'perfect',
+  isUpdatingInfoBoard = false,
+  onInfoBoardModeChange,
+  isSpawningCar = false,
+  onAddCar,
   available = false,
   playbackStatus = 'ready',
   viewedIndex = 0,
@@ -72,6 +95,33 @@ export function SimulationToolbar({
             ))}
           </select>
         </label>
+
+        <label className="toolbar-speed">
+          <span>Tableau d’info</span>
+          <select
+            disabled={isUpdatingInfoBoard}
+            value={infoBoardMode}
+            title="Modifier le mode du tableau d’information en cours de simulation"
+            onChange={(e) =>
+              onInfoBoardModeChange?.(e.target.value as ActiveInfoBoardMode)
+            }
+          >
+            {INFOBOARD_MODE_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <button
+          type="button"
+          disabled={isSpawningCar}
+          title="Ajouter un véhicule selon la configuration initiale de la simulation"
+          onClick={onAddCar}
+        >
+          Ajouter un véhicule
+        </button>
       </div>
     );
   }

@@ -13,6 +13,10 @@ export function Legend() {
           {item.label}
         </span>
       ))}
+      <span>
+        <i className="legend-road-disabled" aria-hidden="true" />
+        Route coupée
+      </span>
     </div>
   );
 }

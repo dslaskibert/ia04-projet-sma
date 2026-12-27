@@ -17,6 +17,9 @@ import {
 interface CarInspectorProps {
   car: CarState;
   stats?: StatistiquesVoiture | null;
+  canControl?: boolean;
+  isActionPending?: boolean;
+  onRemoveCar?: (carId: string) => void;
   onSelectStation?: (stationId: string) => void;
   onClose: () => void;
 }
@@ -24,6 +27,9 @@ interface CarInspectorProps {
 export function CarInspector({
   car,
   stats = null,
+  canControl = false,
+  isActionPending = false,
+  onRemoveCar,
   onSelectStation,
   onClose,
 }: CarInspectorProps) {
@@ -45,6 +51,9 @@ export function CarInspector({
         : batteryPercent <= 45
           ? 'var(--color-status-queued)'
           : 'var(--color-status-charging)';
+
+  const isRemovalBlocked =
+    car.status === 'queued' || car.status === 'charging';
 
   const renderStationValue = (stationId: string) => {
     if (stationId.trim() === '') {
@@ -87,6 +96,29 @@ export function CarInspector({
           Fermer
         </button>
       </div>
+
+      {canControl && onRemoveCar && (
+        <div className="inspector-group">
+          <h4>Actions en cours de simulation</h4>
+          <div className="inspector-actions">
+            <button
+              type="button"
+              className="btn-secondary-small btn-danger-small"
+              disabled={isActionPending || isRemovalBlocked}
+              onClick={() => onRemoveCar(car.id)}
+            >
+              Supprimer le véhicule
+            </button>
+          </div>
+          {isRemovalBlocked && (
+            <p className="hint inspector-note">
+              {car.status === 'queued'
+                ? 'Suppression indisponible tant que le véhicule est en file d’attente.'
+                : 'Suppression indisponible tant que le véhicule est en charge.'}
+            </p>
+          )}
+        </div>
+      )}
 
       <div className="inspector-group">
         <h4>Batterie</h4>

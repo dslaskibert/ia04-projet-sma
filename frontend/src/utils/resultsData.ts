@@ -425,6 +425,42 @@ export function filterAndSortCarStats(
 }
 
 /**
+ * Rassemble les dernières statistiques connues de tous les véhicules distincts
+ * ayant participé à la simulation (y compris ceux retirés avant le dernier tick).
+ */
+export function collectHistoricalCarStats(
+  entries: readonly SimulationResultEntry[],
+): { cars: StatistiquesVoiture[]; removedCarIds: Set<string> } {
+  const ordered = normalizeOrderedHistory(entries);
+  const lastById = new Map<string, StatistiquesVoiture>();
+
+  for (const entry of ordered) {
+    if (!entry.statistiquesVoitures) {
+      continue;
+    }
+    for (const car of entry.statistiquesVoitures) {
+      lastById.set(car.ID, car);
+    }
+  }
+
+  const latestCars =
+    ordered.length > 0 ? ordered[ordered.length - 1].statistiquesVoitures : null;
+  const presentInLatest = new Set(latestCars?.map((c) => c.ID) ?? []);
+  const removedCarIds = new Set<string>();
+
+  for (const id of lastById.keys()) {
+    if (!presentInLatest.has(id)) {
+      removedCarIds.add(id);
+    }
+  }
+
+  const cars = Array.from(lastById.values()).sort((a, b) =>
+    compareNaturalId(a.ID, b.ID),
+  );
+  return { cars, removedCarIds };
+}
+
+/**
  * Extrait l'évolution temporelle d'un seul véhicule sélectionné.
  */
 export function buildCarEvolution(

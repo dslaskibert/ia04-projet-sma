@@ -12,6 +12,7 @@ import {
 import { renderAgentsCanvas } from '../utils/agentRenderer';
 import {
   computeBaseScale,
+  findEdgeHitAtPoint,
   panCameraByScreenDelta,
   zoomCameraAtPoint,
 } from '../utils/mapGeometry';
@@ -201,7 +202,11 @@ export function MapCanvas({
       }
 
       if (indexedMap) {
-        renderMapCanvas(ctx, indexedMap, camera, viewport, dpr);
+        renderMapCanvas(ctx, indexedMap, camera, viewport, dpr, {
+          disabledEdges: snapshot?.disabledEdges,
+          hoveredEdge: hoveredAgent?.kind === 'edge' ? hoveredAgent : null,
+          selectedEdge: selectedAgent?.kind === 'edge' ? selectedAgent : null,
+        });
 
         if (agentScene) {
           renderAgentsCanvas(ctx, agentScene, dpr, {
@@ -221,6 +226,7 @@ export function MapCanvas({
     indexedMap,
     camera,
     viewport,
+    snapshot?.disabledEdges,
     agentScene,
     hoveredAgent,
     selectedAgent,
@@ -297,9 +303,21 @@ export function MapCanvas({
 
     const local = getLocalPoint(event);
     const hit = findAgentHitAtPoint(hitTargets, local);
-    const nextHover: AgentSelection | null = hit
+    let nextHover: AgentSelection | null = hit
       ? { kind: hit.kind, id: hit.id }
       : null;
+
+    if (!nextHover && indexedMap?.bounds) {
+      const edgeHit = findEdgeHitAtPoint(indexedMap, camera, viewport, local);
+      if (edgeHit) {
+        nextHover = {
+          kind: 'edge',
+          id: edgeHit.edge.id,
+          fromNodeId: edgeHit.edge.fromNodeId,
+          toNodeId: edgeHit.edge.toNodeId,
+        };
+      }
+    }
 
     setHoveredAgent((prev) =>
       areAgentSelectionsEqual(prev, nextHover) ? prev : nextHover,
@@ -331,6 +349,18 @@ export function MapCanvas({
       const hit = findAgentHitAtPoint(hitTargets, local);
       if (hit) {
         onSelectAgent({ kind: hit.kind, id: hit.id });
+      } else if (indexedMap?.bounds) {
+        const edgeHit = findEdgeHitAtPoint(indexedMap, camera, viewport, local);
+        if (edgeHit) {
+          onSelectAgent({
+            kind: 'edge',
+            id: edgeHit.edge.id,
+            fromNodeId: edgeHit.edge.fromNodeId,
+            toNodeId: edgeHit.edge.toNodeId,
+          });
+        } else {
+          onSelectAgent(null);
+        }
       } else {
         onSelectAgent(null);
       }
@@ -379,7 +409,10 @@ export function MapCanvas({
           style={{ left: `${tooltip.x}px`, top: `${tooltip.y}px` }}
           aria-hidden="true"
         >
-          {tooltip.agent.id} · Cliquer pour inspecter
+          {tooltip.agent.kind === 'edge'
+            ? `Route ${tooltip.agent.fromNodeId} ↔ ${tooltip.agent.toNodeId}`
+            : tooltip.agent.id}{' '}
+          · Cliquer pour inspecter
         </div>
       )}
     </>

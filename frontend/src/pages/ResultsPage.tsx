@@ -8,7 +8,10 @@ import { VehicleComparisonSection } from '../components/results/VehicleCompariso
 import type { SimulationResultsController } from '../hooks/useSimulationResults';
 import { DEFAULT_PRESET_ID, getPresetById } from '../utils/configPresets';
 import type { PresetId } from '../utils/configPresets';
-import { buildSimulationTimeSeries } from '../utils/resultsData';
+import {
+  buildSimulationTimeSeries,
+  collectHistoricalCarStats,
+} from '../utils/resultsData';
 
 interface ResultsPageProps {
   presetId?: PresetId;
@@ -39,6 +42,11 @@ export function ResultsPage({
 
   const timeSeries = useMemo(
     () => buildSimulationTimeSeries(entries),
+    [entries],
+  );
+
+  const historicalCars = useMemo(
+    () => collectHistoricalCarStats(entries),
     [entries],
   );
 
@@ -153,7 +161,8 @@ export function ResultsPage({
           />
 
           <VehicleComparisonSection
-            cars={latest.statistiquesVoitures}
+            cars={historicalCars.cars}
+            removedCarIds={historicalCars.removedCarIds}
             selectedCarId={
               activeSelection.kind === 'car' ? activeSelection.id : null
             }

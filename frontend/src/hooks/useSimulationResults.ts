@@ -11,10 +11,18 @@ import {
   DEFAULT_TICK_INTERVAL_MS,
   fetchSimulationMap,
   getSimulationEventsUrl,
+  removeSimulationCar,
+  setStationBreakdown,
+  spawnSimulationCar,
   startSimulation,
+  toggleSimulationEdge,
+  updateInfoBoardMode,
   updateSimulationSpeed,
 } from '../services/simulationApi';
-import type { EngineTickIntervalMs } from '../services/simulationApi';
+import type {
+  ActiveInfoBoardMode,
+  EngineTickIntervalMs,
+} from '../services/simulationApi';
 import { createSimulationStreamManager } from '../services/simulationStream';
 import type {
   SimulationStreamManager,
@@ -23,6 +31,7 @@ import type {
 } from '../services/simulationStream';
 import type {
   Config,
+  InfoBoardConfig,
   MapDefinition,
   ResultatBackend,
   SimulationDataSource,
@@ -68,6 +77,7 @@ export interface ActiveSimulationRun {
   mapTitle: string;
   mapAttribution?: MapAttribution;
   scenarioLabel: string;
+  infoBoardConfig: InfoBoardConfig;
 }
 
 interface BackendSessionState {
@@ -79,6 +89,10 @@ interface BackendSessionState {
   isBackendRunning: boolean;
   engineTickIntervalMs: EngineTickIntervalMs;
   isUpdatingSpeed: boolean;
+  infoBoardMode: ActiveInfoBoardMode;
+  isUpdatingInfoBoard: boolean;
+  isSpawningCar: boolean;
+  isMutatingSelection: boolean;
   controlError: string | null;
   invalidMessageCount: number;
   lastInvalidMessageError: string | null;
@@ -100,6 +114,10 @@ export interface SimulationResultsController {
   startError: string | null;
   engineTickIntervalMs: EngineTickIntervalMs;
   isUpdatingSpeed: boolean;
+  infoBoardMode: ActiveInfoBoardMode;
+  isUpdatingInfoBoard: boolean;
+  isSpawningCar: boolean;
+  isMutatingSelection: boolean;
   controlError: string | null;
   streamStatus: StreamConnectionStatus;
   streamError: string | null;
@@ -151,6 +169,18 @@ export interface SimulationResultsController {
     tickIntervalMs?: EngineTickIntervalMs,
   ) => Promise<boolean>;
   changeEngineSpeed: (tickIntervalMs: EngineTickIntervalMs) => Promise<boolean>;
+  changeInfoBoardMode: (mode: ActiveInfoBoardMode) => Promise<boolean>;
+  addCar: () => Promise<boolean>;
+  removeCar: (carId: string) => Promise<boolean>;
+  changeStationBreakdown: (
+    stationId: string,
+    broken: boolean,
+  ) => Promise<boolean>;
+  toggleEdge: (
+    fromNodeId: string,
+    toNodeId: string,
+    disabled: boolean,
+  ) => Promise<boolean>;
   reconnectStream: () => void;
   clearStartError: () => void;
   connectBackendStream: (options: ConnectBackendStreamOptions) => void;
@@ -184,6 +214,10 @@ export function useSimulationResults(
     isBackendRunning: false,
     engineTickIntervalMs: DEFAULT_TICK_INTERVAL_MS,
     isUpdatingSpeed: false,
+    infoBoardMode: 'perfect',
+    isUpdatingInfoBoard: false,
+    isSpawningCar: false,
+    isMutatingSelection: false,
     controlError: null,
     invalidMessageCount: 0,
     lastInvalidMessageError: null,
@@ -193,6 +227,9 @@ export function useSimulationResults(
   const isBackendRunningRef = useRef(false);
   const isCompletedRef = useRef(false);
   const isUpdatingSpeedRef = useRef(false);
+  const isUpdatingInfoBoardRef = useRef(false);
+  const isSpawningCarRef = useRef(false);
+  const isMutatingSelectionRef = useRef(false);
   const activeRunIdRef = useRef('idle-0');
   const runCounterRef = useRef(0);
   const streamManagerRef = useRef<SimulationStreamManager | null>(null);
@@ -287,6 +324,10 @@ export function useSimulationResults(
             if (completed) {
               isBackendRunningRef.current = false;
               isCompletedRef.current = true;
+              isUpdatingSpeedRef.current = false;
+              isUpdatingInfoBoardRef.current = false;
+              isSpawningCarRef.current = false;
+              isMutatingSelectionRef.current = false;
             }
             return {
               ...prev,
@@ -294,6 +335,9 @@ export function useSimulationResults(
               streamClosedUnexpectedly: false,
               isBackendRunning: completed ? false : prev.isBackendRunning,
               isUpdatingSpeed: completed ? false : prev.isUpdatingSpeed,
+              isUpdatingInfoBoard: completed ? false : prev.isUpdatingInfoBoard,
+              isSpawningCar: completed ? false : prev.isSpawningCar,
+              isMutatingSelection: completed ? false : prev.isMutatingSelection,
               history: nextHistory,
             };
           });
@@ -387,9 +431,19 @@ export function useSimulationResults(
         const descriptor = resolveMapDescriptor(targetConfig.Map);
         const scenarioLabel = resolveScenarioLabel(targetConfig, targetPresetId);
 
+        const initialInfoBoardMode: ActiveInfoBoardMode =
+          targetConfig.InfoBoard.Mode === 'delayed' ||
+          targetConfig.InfoBoard.Mode === 'noisy' ||
+          targetConfig.InfoBoard.Mode === 'relayed'
+            ? targetConfig.InfoBoard.Mode
+            : 'perfect';
+
         isBackendRunningRef.current = true;
         isCompletedRef.current = false;
         isUpdatingSpeedRef.current = false;
+        isUpdatingInfoBoardRef.current = false;
+        isSpawningCarRef.current = false;
+        isMutatingSelectionRef.current = false;
         activeRunIdRef.current = runId;
         setSession({
           activeRun: {
@@ -398,6 +452,7 @@ export function useSimulationResults(
             mapTitle: descriptor.title,
             mapAttribution: descriptor.attribution,
             scenarioLabel,
+            infoBoardConfig: { ...targetConfig.InfoBoard },
           },
           history: resetSimulationHistory(runId, 'backend', null),
           streamStatus: 'connecting',
@@ -406,6 +461,10 @@ export function useSimulationResults(
           isBackendRunning: true,
           engineTickIntervalMs: tickIntervalMs,
           isUpdatingSpeed: false,
+          infoBoardMode: initialInfoBoardMode,
+          isUpdatingInfoBoard: false,
+          isSpawningCar: false,
+          isMutatingSelection: false,
           controlError: null,
           invalidMessageCount: 0,
           lastInvalidMessageError: null,
@@ -457,7 +516,6 @@ export function useSimulationResults(
                 engineTickIntervalMs:
                   res.tickIntervalMs as EngineTickIntervalMs,
                 isUpdatingSpeed: false,
-                controlError: null,
               }
             : prev,
         );
@@ -488,6 +546,185 @@ export function useSimulationResults(
       }
     },
     [backendBaseUrl],
+  );
+
+  const changeInfoBoardMode = useCallback(
+    async (mode: ActiveInfoBoardMode): Promise<boolean> => {
+      if (!isBackendRunningRef.current || isUpdatingInfoBoardRef.current) {
+        return false;
+      }
+
+      const requestRunId = activeRunIdRef.current;
+      isUpdatingInfoBoardRef.current = true;
+      setSession((prev) => ({
+        ...prev,
+        isUpdatingInfoBoard: true,
+        controlError: null,
+      }));
+
+      try {
+        const res = await updateInfoBoardMode(mode, {
+          baseUrl: backendBaseUrl,
+        });
+        setSession((prev) =>
+          prev.history.runId === requestRunId
+            ? {
+                ...prev,
+                infoBoardMode: res.mode,
+                isUpdatingInfoBoard: false,
+              }
+            : prev,
+        );
+        return true;
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : 'Impossible de modifier le mode du tableau d’information.';
+        setSession((prev) => {
+          if (prev.history.runId !== requestRunId) {
+            return prev;
+          }
+          if (prev.history.isCompleted) {
+            return { ...prev, isUpdatingInfoBoard: false };
+          }
+          return {
+            ...prev,
+            isUpdatingInfoBoard: false,
+            controlError: msg,
+          };
+        });
+        return false;
+      } finally {
+        if (activeRunIdRef.current === requestRunId) {
+          isUpdatingInfoBoardRef.current = false;
+        }
+      }
+    },
+    [backendBaseUrl],
+  );
+
+  const addCar = useCallback(async (): Promise<boolean> => {
+    if (!isBackendRunningRef.current || isSpawningCarRef.current) {
+      return false;
+    }
+
+    const requestRunId = activeRunIdRef.current;
+    isSpawningCarRef.current = true;
+    setSession((prev) => ({
+      ...prev,
+      isSpawningCar: true,
+      controlError: null,
+    }));
+
+    try {
+      await spawnSimulationCar({ baseUrl: backendBaseUrl });
+      setSession((prev) =>
+        prev.history.runId === requestRunId
+          ? { ...prev, isSpawningCar: false }
+          : prev,
+      );
+      return true;
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Impossible d’ajouter un véhicule.';
+      setSession((prev) => {
+        if (prev.history.runId !== requestRunId) {
+          return prev;
+        }
+        if (prev.history.isCompleted) {
+          return { ...prev, isSpawningCar: false };
+        }
+        return { ...prev, isSpawningCar: false, controlError: msg };
+      });
+      return false;
+    } finally {
+      if (activeRunIdRef.current === requestRunId) {
+        isSpawningCarRef.current = false;
+      }
+    }
+  }, [backendBaseUrl]);
+
+  const runSelectionCommand = useCallback(
+    async (
+      command: () => Promise<unknown>,
+      fallbackError: string,
+    ): Promise<boolean> => {
+      if (!isBackendRunningRef.current || isMutatingSelectionRef.current) {
+        return false;
+      }
+
+      const requestRunId = activeRunIdRef.current;
+      isMutatingSelectionRef.current = true;
+      setSession((prev) => ({
+        ...prev,
+        isMutatingSelection: true,
+        controlError: null,
+      }));
+
+      try {
+        await command();
+        setSession((prev) =>
+          prev.history.runId === requestRunId
+            ? { ...prev, isMutatingSelection: false }
+            : prev,
+        );
+        return true;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : fallbackError;
+        setSession((prev) => {
+          if (prev.history.runId !== requestRunId) {
+            return prev;
+          }
+          if (prev.history.isCompleted) {
+            return { ...prev, isMutatingSelection: false };
+          }
+          return { ...prev, isMutatingSelection: false, controlError: msg };
+        });
+        return false;
+      } finally {
+        if (activeRunIdRef.current === requestRunId) {
+          isMutatingSelectionRef.current = false;
+        }
+      }
+    },
+    [],
+  );
+
+  const removeCar = useCallback(
+    (carId: string): Promise<boolean> =>
+      runSelectionCommand(
+        () => removeSimulationCar(carId, { baseUrl: backendBaseUrl }),
+        'Impossible de supprimer le véhicule.',
+      ),
+    [backendBaseUrl, runSelectionCommand],
+  );
+
+  const changeStationBreakdown = useCallback(
+    (stationId: string, broken: boolean): Promise<boolean> =>
+      runSelectionCommand(
+        () => setStationBreakdown(stationId, broken, { baseUrl: backendBaseUrl }),
+        'Impossible de modifier l’état de panne de la station.',
+      ),
+    [backendBaseUrl, runSelectionCommand],
+  );
+
+  const toggleEdge = useCallback(
+    (
+      fromNodeId: string,
+      toNodeId: string,
+      disabled: boolean,
+    ): Promise<boolean> =>
+      runSelectionCommand(
+        () =>
+          toggleSimulationEdge(fromNodeId, toNodeId, disabled, {
+            baseUrl: backendBaseUrl,
+          }),
+        'Impossible de modifier l’état de la voie.',
+      ),
+    [backendBaseUrl, runSelectionCommand],
   );
 
   const reconnectStream = useCallback(() => {
@@ -689,6 +926,10 @@ export function useSimulationResults(
     startError,
     engineTickIntervalMs: session.engineTickIntervalMs,
     isUpdatingSpeed: session.isUpdatingSpeed,
+    infoBoardMode: session.infoBoardMode,
+    isUpdatingInfoBoard: session.isUpdatingInfoBoard,
+    isSpawningCar: session.isSpawningCar,
+    isMutatingSelection: session.isMutatingSelection,
     controlError: session.controlError,
     streamStatus: session.streamStatus,
     streamError: session.streamError,
@@ -731,6 +972,11 @@ export function useSimulationResults(
 
     launchSimulation,
     changeEngineSpeed,
+    changeInfoBoardMode,
+    addCar,
+    removeCar,
+    changeStationBreakdown,
+    toggleEdge,
     reconnectStream,
     clearStartError,
     connectBackendStream,
