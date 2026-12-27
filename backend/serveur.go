@@ -10,10 +10,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dslaskibert/ia04-projet-sma/agent"
 	"github.com/dslaskibert/ia04-projet-sma/agent/infoboard"
 	"github.com/dslaskibert/ia04-projet-sma/api"
 	"github.com/dslaskibert/ia04-projet-sma/config"
 	"github.com/dslaskibert/ia04-projet-sma/simulation"
+	"github.com/dslaskibert/ia04-projet-sma/types"
 )
 
 const (
@@ -29,13 +31,14 @@ type Serveur struct {
 }
 
 type simulationHTTP struct {
-	mu         sync.RWMutex
-	simu       *simulation.Simu
-	carte      api.MapDefinition
-	resultats  []ResultatBackend
-	changement chan struct{}
-	termine    chan struct{}
-	enCours    bool
+	mu           sync.RWMutex
+	simu         *simulation.Simu
+	creerVoiture func(types.CarID) agent.Agent
+	carte        api.MapDefinition
+	resultats    []ResultatBackend
+	changement   chan struct{}
+	termine      chan struct{}
+	enCours      bool
 }
 
 // NouveauServeur crée le serveur HTTP sans simulation active.
@@ -49,6 +52,7 @@ func (s *Serveur) Handler() http.Handler {
 	mux.HandleFunc("POST /api/simulation", s.demarrerSimulation)
 	mux.HandleFunc("POST /api/simulation/speed", s.modifierVitesse)
 	mux.HandleFunc("POST /api/simulation/infoboard", s.modifierInfoBoard)
+	mux.HandleFunc("POST /api/simulation/cars", s.ajouterVoiture)
 	mux.HandleFunc("GET /api/map", s.envoyerCarte)
 	mux.HandleFunc("GET /api/events", s.envoyerEvenements)
 	return avecCORS(mux)
@@ -87,7 +91,7 @@ func (s *Serveur) demarrerSimulation(w http.ResponseWriter, r *http.Request) {
 		repondreErreur(w, http.StatusConflict, "une simulation est déjà en cours")
 		return
 	}
-	simu, err := InitialiserSimulation("sim-001", &cfg)
+	simu, creerVoiture, err := initialiserSimulation("sim-001", &cfg)
 	if err != nil {
 		s.mu.Unlock()
 		repondreErreur(w, http.StatusUnprocessableEntity, err.Error())
@@ -95,12 +99,13 @@ func (s *Serveur) demarrerSimulation(w http.ResponseWriter, r *http.Request) {
 	}
 	simu.SetTickInterval(intervalle)
 	execution := &simulationHTTP{
-		simu:       simu,
-		carte:      simu.MapDefinition(),
-		resultats:  make([]ResultatBackend, 0),
-		changement: make(chan struct{}, 1),
-		termine:    make(chan struct{}),
-		enCours:    true,
+		simu:         simu,
+		creerVoiture: creerVoiture,
+		carte:        simu.MapDefinition(),
+		resultats:    make([]ResultatBackend, 0),
+		changement:   make(chan struct{}, 1),
+		termine:      make(chan struct{}),
+		enCours:      true,
 	}
 	s.simulation = execution
 	s.mu.Unlock()
@@ -204,6 +209,20 @@ func (s *Serveur) modifierInfoBoard(w http.ResponseWriter, r *http.Request) {
 	}
 	tableau.SetMode(mode)
 	repondreJSON(w, http.StatusOK, map[string]string{"mode": string(tableau.Mode())})
+}
+
+func (s *Serveur) ajouterVoiture(w http.ResponseWriter, _ *http.Request) {
+	execution := s.simulationCourante()
+	if execution == nil {
+		repondreErreur(w, http.StatusNotFound, "aucune simulation")
+		return
+	}
+	if !execution.estEnCours() {
+		repondreErreur(w, http.StatusConflict, "la simulation est terminée")
+		return
+	}
+	execution.simu.SpawnCar(execution.creerVoiture)
+	repondreJSON(w, http.StatusAccepted, map[string]string{"status": "queued"})
 }
 
 func lireIntervalleInitial(r *http.Request) (time.Duration, error) {

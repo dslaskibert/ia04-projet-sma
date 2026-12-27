@@ -484,3 +484,79 @@ func TestServeurModifieModeInfoBoardEnCoursEtRejetteRequetesInvalides(t *testing
 		t.Fatalf("après fin = %d, attendu 409", reponse.StatusCode)
 	}
 }
+
+func TestServeurAjouteUneVoitureEnCoursDeSimulation(t *testing.T) {
+	serveur := httptest.NewServer(backend.NouveauServeur().Handler())
+	defer serveur.Close()
+
+	reponse, err := serveur.Client().Post(serveur.URL+"/api/simulation/cars", "application/json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reponse.Body.Close()
+	if reponse.StatusCode != http.StatusNotFound {
+		t.Fatalf("sans simulation = %d, attendu 404", reponse.StatusCode)
+	}
+
+	cfg := configurationHTTP(t)
+	cfg.MaxTicks = 4
+	cfg.Cars.Count = 1
+	cfg.Cars.Strategy = ""
+	donnees, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reponse, err = serveur.Client().Post(serveur.URL+"/api/simulation?tickIntervalMs=200", "application/json", bytes.NewReader(donnees))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reponse.Body.Close()
+	if reponse.StatusCode != http.StatusAccepted {
+		t.Fatalf("démarrage = %d, attendu 202", reponse.StatusCode)
+	}
+
+	reponse, err = serveur.Client().Post(serveur.URL+"/api/simulation/cars", "application/json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var resultat map[string]string
+	if err := json.NewDecoder(reponse.Body).Decode(&resultat); err != nil {
+		reponse.Body.Close()
+		t.Fatal(err)
+	}
+	reponse.Body.Close()
+	if reponse.StatusCode != http.StatusAccepted || resultat["status"] != "queued" {
+		t.Fatalf("ajout voiture: statut=%d, corps=%v", reponse.StatusCode, resultat)
+	}
+
+	evenements, err := serveur.Client().Get(serveur.URL + "/api/events")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resultats := lireSSE(t, evenements.Body)
+	evenements.Body.Close()
+	if len(resultats) != 5 || resultats[4].Snapshot.Simulation.Status != api.StatusCompleted {
+		t.Fatalf("résultats finaux inattendus: %d", len(resultats))
+	}
+
+	voitures := resultats[4].Snapshot.Cars
+	if len(voitures) != 2 {
+		t.Fatalf("nombre de voitures final = %d, attendu 2", len(voitures))
+	}
+	if voitures[1].ID != "car-2" ||
+		voitures[1].BatteryCapacityKWh != cfg.Cars.MaxBatteryKWh ||
+		voitures[1].Strategy != "cheapest" ||
+		voitures[1].OriginNodeID == "" ||
+		voitures[1].DestinationNodeID == "" {
+		t.Fatalf("voiture ajoutée inattendue: %+v", voitures[1])
+	}
+
+	reponse, err = serveur.Client().Post(serveur.URL+"/api/simulation/cars", "application/json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reponse.Body.Close()
+	if reponse.StatusCode != http.StatusConflict {
+		t.Fatalf("après fin = %d, attendu 409", reponse.StatusCode)
+	}
+}
