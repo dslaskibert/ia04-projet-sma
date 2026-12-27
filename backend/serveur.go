@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -53,6 +54,7 @@ func (s *Serveur) Handler() http.Handler {
 	mux.HandleFunc("POST /api/simulation/speed", s.modifierVitesse)
 	mux.HandleFunc("POST /api/simulation/infoboard", s.modifierInfoBoard)
 	mux.HandleFunc("POST /api/simulation/cars", s.ajouterVoiture)
+	mux.HandleFunc("DELETE /api/simulation/cars/{id}", s.supprimerVoiture)
 	mux.HandleFunc("GET /api/map", s.envoyerCarte)
 	mux.HandleFunc("GET /api/events", s.envoyerEvenements)
 	return avecCORS(mux)
@@ -225,6 +227,50 @@ func (s *Serveur) ajouterVoiture(w http.ResponseWriter, _ *http.Request) {
 	repondreJSON(w, http.StatusAccepted, map[string]string{"status": "queued"})
 }
 
+func (s *Serveur) supprimerVoiture(w http.ResponseWriter, r *http.Request) {
+	idBrut := r.PathValue("id")
+	carID, err := parserIDVoiture(idBrut)
+	if err != nil {
+		repondreErreur(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	execution := s.simulationCourante()
+	if execution == nil {
+		repondreErreur(w, http.StatusNotFound, "aucune simulation")
+		return
+	}
+	if !execution.estEnCours() {
+		repondreErreur(w, http.StatusConflict, "la simulation est terminée")
+		return
+	}
+	statut, trouve := execution.statutVoiture(idBrut)
+	if !trouve {
+		repondreErreur(w, http.StatusNotFound, "voiture introuvable")
+		return
+	}
+	// Vérification basée sur le dernier snapshot reçu : l'état peut évoluer avant le prochain tick,
+	// la protection définitive dépend du moteur.
+	if statut == api.CarQueued || statut == api.CarCharging {
+		repondreErreur(w, http.StatusConflict, "impossible de supprimer une voiture en attente ou en charge")
+		return
+	}
+	execution.simu.RemoveCar(carID)
+	repondreJSON(w, http.StatusAccepted, map[string]string{"status": "queued"})
+}
+
+func parserIDVoiture(brut string) (types.CarID, error) {
+	reste, ok := strings.CutPrefix(brut, "car-")
+	if !ok {
+		return 0, fmt.Errorf("identifiant de voiture invalide")
+	}
+	id, err := strconv.Atoi(reste)
+	if err != nil || id <= 0 || fmt.Sprintf("car-%d", id) != brut {
+		return 0, fmt.Errorf("identifiant de voiture invalide")
+	}
+	return types.CarID(id), nil
+}
+
 func lireIntervalleInitial(r *http.Request) (time.Duration, error) {
 	parametres := r.URL.Query()
 	if !parametres.Has("tickIntervalMs") {
@@ -330,6 +376,21 @@ func (e *simulationHTTP) estEnCours() bool {
 	return e.enCours
 }
 
+func (e *simulationHTTP) statutVoiture(id string) (api.CarStatus, bool) {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	if len(e.resultats) == 0 {
+		return "", false
+	}
+	dernier := e.resultats[len(e.resultats)-1]
+	for _, voiture := range dernier.Snapshot.Cars {
+		if voiture.ID == id {
+			return voiture.Status, true
+		}
+	}
+	return "", false
+}
+
 func (s *Serveur) deconnecterClient() {
 	s.mu.Lock()
 	s.clientConnecte = false
@@ -350,7 +411,7 @@ func avecCORS(suivant http.Handler) http.Handler {
 			w.Header().Set("Vary", "Origin")
 		}
 		w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return

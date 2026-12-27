@@ -560,3 +560,197 @@ func TestServeurAjouteUneVoitureEnCoursDeSimulation(t *testing.T) {
 		t.Fatalf("après fin = %d, attendu 409", reponse.StatusCode)
 	}
 }
+
+func supprimerVoitureHTTP(t *testing.T, client *http.Client, url, id string) *http.Response {
+	t.Helper()
+	requete, err := http.NewRequest(http.MethodDelete, url+"/api/simulation/cars/"+id, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reponse, err := client.Do(requete)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return reponse
+}
+
+func TestServeurSupprimeUneVoitureEtRejetteLesCasInvalides(t *testing.T) {
+	serveur := httptest.NewServer(backend.NouveauServeur().Handler())
+	defer serveur.Close()
+
+	preflight, err := http.NewRequest(http.MethodOptions, serveur.URL+"/api/simulation/cars/car-1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	preflight.Header.Set("Origin", "http://localhost:5173")
+	reponse, err := serveur.Client().Do(preflight)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reponse.Body.Close()
+	if !strings.Contains(reponse.Header.Get("Access-Control-Allow-Methods"), "DELETE") {
+		t.Fatalf("CORS Allow-Methods = %q, DELETE attendu", reponse.Header.Get("Access-Control-Allow-Methods"))
+	}
+
+	for _, id := range []string{"car-0", "car--1", "car-01", "car-abc", "1"} {
+		reponse := supprimerVoitureHTTP(t, serveur.Client(), serveur.URL, id)
+		reponse.Body.Close()
+		if reponse.StatusCode != http.StatusBadRequest {
+			t.Fatalf("id %q = %d, attendu 400", id, reponse.StatusCode)
+		}
+	}
+
+	reponse = supprimerVoitureHTTP(t, serveur.Client(), serveur.URL, "car-1")
+	reponse.Body.Close()
+	if reponse.StatusCode != http.StatusNotFound {
+		t.Fatalf("sans simulation = %d, attendu 404", reponse.StatusCode)
+	}
+
+	cfg := configurationHTTP(t)
+	cfg.MaxTicks = 4
+	cfg.Cars.Count = 2
+	donnees, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reponse, err = serveur.Client().Post(serveur.URL+"/api/simulation?tickIntervalMs=150", "application/json", bytes.NewReader(donnees))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reponse.Body.Close()
+	if reponse.StatusCode != http.StatusAccepted {
+		t.Fatalf("démarrage = %d, attendu 202", reponse.StatusCode)
+	}
+
+	evenements, err := serveur.Client().Get(serveur.URL + "/api/events")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer evenements.Body.Close()
+
+	var resultats []backend.ResultatBackend
+	suppressionEnvoyee := false
+	scanner := bufio.NewScanner(evenements.Body)
+	for scanner.Scan() {
+		if !strings.HasPrefix(scanner.Text(), "data: ") {
+			continue
+		}
+		var resultat backend.ResultatBackend
+		if err := json.Unmarshal([]byte(strings.TrimPrefix(scanner.Text(), "data: ")), &resultat); err != nil {
+			t.Fatal(err)
+		}
+		resultats = append(resultats, resultat)
+
+		if !suppressionEnvoyee {
+			suppressionEnvoyee = true
+			inconnue := supprimerVoitureHTTP(t, serveur.Client(), serveur.URL, "car-99")
+			inconnue.Body.Close()
+			if inconnue.StatusCode != http.StatusNotFound {
+				t.Fatalf("voiture inconnue = %d, attendu 404", inconnue.StatusCode)
+			}
+
+			suppression := supprimerVoitureHTTP(t, serveur.Client(), serveur.URL, "car-1")
+			var corps map[string]string
+			if err := json.NewDecoder(suppression.Body).Decode(&corps); err != nil {
+				suppression.Body.Close()
+				t.Fatal(err)
+			}
+			suppression.Body.Close()
+			if suppression.StatusCode != http.StatusAccepted || corps["status"] != "queued" {
+				t.Fatalf("suppression car-1: statut=%d, corps=%v", suppression.StatusCode, corps)
+			}
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		t.Fatal(err)
+	}
+
+	if len(resultats) != 5 || resultats[4].Snapshot.Simulation.Status != api.StatusCompleted {
+		t.Fatalf("résultats finaux inattendus: %d", len(resultats))
+	}
+	voitures := resultats[4].Snapshot.Cars
+	if len(voitures) != 1 || voitures[0].ID != "car-2" {
+		t.Fatalf("voitures finales = %+v, uniquement car-2 attendue", voitures)
+	}
+
+	reponse = supprimerVoitureHTTP(t, serveur.Client(), serveur.URL, "car-2")
+	reponse.Body.Close()
+	if reponse.StatusCode != http.StatusConflict {
+		t.Fatalf("après fin = %d, attendu 409", reponse.StatusCode)
+	}
+}
+
+func TestServeurRefuseSuppressionVoitureEnFileOuEnCharge(t *testing.T) {
+	serveur := httptest.NewServer(backend.NouveauServeur().Handler())
+	defer serveur.Close()
+
+	cfg := configurationHTTP(t)
+	cfg.MaxTicks = 12
+	cfg.Map.Width = 2
+	cfg.Map.Height = 1
+	cfg.Map.StationPositions = [][2]int{{0, 0}}
+	cfg.Cars.Count = 2
+	cfg.Cars.InitialBattery = 0.1
+	cfg.Cars.BatteryThreshold = 0.9
+	cfg.Stations.PumpsPerStation = 1
+	cfg.Stations.PumpPowerKW = 5
+
+	donnees, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reponse, err := serveur.Client().Post(serveur.URL+"/api/simulation?tickIntervalMs=100", "application/json", bytes.NewReader(donnees))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reponse.Body.Close()
+	if reponse.StatusCode != http.StatusAccepted {
+		t.Fatalf("démarrage = %d, attendu 202", reponse.StatusCode)
+	}
+
+	evenements, err := serveur.Client().Get(serveur.URL + "/api/events")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer evenements.Body.Close()
+
+	fileTestee := false
+	chargeTestee := false
+	scanner := bufio.NewScanner(evenements.Body)
+	for scanner.Scan() {
+		if !strings.HasPrefix(scanner.Text(), "data: ") {
+			continue
+		}
+		var resultat backend.ResultatBackend
+		if err := json.Unmarshal([]byte(strings.TrimPrefix(scanner.Text(), "data: ")), &resultat); err != nil {
+			t.Fatal(err)
+		}
+		if resultat.Snapshot.Simulation.Status == api.StatusCompleted {
+			continue
+		}
+		for _, voiture := range resultat.Snapshot.Cars {
+			if !fileTestee && voiture.Status == api.CarQueued {
+				rep := supprimerVoitureHTTP(t, serveur.Client(), serveur.URL, voiture.ID)
+				rep.Body.Close()
+				if rep.StatusCode != http.StatusConflict {
+					t.Fatalf("suppression en file (%s) = %d, attendu 409", voiture.ID, rep.StatusCode)
+				}
+				fileTestee = true
+			}
+			if !chargeTestee && voiture.Status == api.CarCharging {
+				rep := supprimerVoitureHTTP(t, serveur.Client(), serveur.URL, voiture.ID)
+				rep.Body.Close()
+				if rep.StatusCode != http.StatusConflict {
+					t.Fatalf("suppression en charge (%s) = %d, attendu 409", voiture.ID, rep.StatusCode)
+				}
+				chargeTestee = true
+			}
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if !fileTestee || !chargeTestee {
+		t.Fatalf("états non observés: fileTestee=%v, chargeTestee=%v", fileTestee, chargeTestee)
+	}
+}
