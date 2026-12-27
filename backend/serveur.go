@@ -15,6 +15,7 @@ import (
 	"github.com/dslaskibert/ia04-projet-sma/agent/infoboard"
 	"github.com/dslaskibert/ia04-projet-sma/api"
 	"github.com/dslaskibert/ia04-projet-sma/config"
+	"github.com/dslaskibert/ia04-projet-sma/messages"
 	"github.com/dslaskibert/ia04-projet-sma/simulation"
 	"github.com/dslaskibert/ia04-projet-sma/types"
 )
@@ -55,6 +56,7 @@ func (s *Serveur) Handler() http.Handler {
 	mux.HandleFunc("POST /api/simulation/infoboard", s.modifierInfoBoard)
 	mux.HandleFunc("POST /api/simulation/cars", s.ajouterVoiture)
 	mux.HandleFunc("DELETE /api/simulation/cars/{id}", s.supprimerVoiture)
+	mux.HandleFunc("POST /api/simulation/stations/{id}/breakdown", s.modifierPanneStation)
 	mux.HandleFunc("GET /api/map", s.envoyerCarte)
 	mux.HandleFunc("GET /api/events", s.envoyerEvenements)
 	return avecCORS(mux)
@@ -269,6 +271,69 @@ func parserIDVoiture(brut string) (types.CarID, error) {
 		return 0, fmt.Errorf("identifiant de voiture invalide")
 	}
 	return types.CarID(id), nil
+}
+
+func (s *Serveur) modifierPanneStation(w http.ResponseWriter, r *http.Request) {
+	stationID, err := parserIDStation(r.PathValue("id"))
+	if err != nil {
+		repondreErreur(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	var requete struct {
+		Broken *bool `json:"broken"`
+	}
+	decodeur := json.NewDecoder(r.Body)
+	decodeur.DisallowUnknownFields()
+	if err := decodeur.Decode(&requete); err != nil {
+		repondreErreur(w, http.StatusBadRequest, "JSON invalide: "+err.Error())
+		return
+	}
+	var supplement any
+	if err := decodeur.Decode(&supplement); err != io.EOF {
+		repondreErreur(w, http.StatusBadRequest, "JSON invalide: plusieurs valeurs reçues")
+		return
+	}
+	if requete.Broken == nil {
+		repondreErreur(w, http.StatusBadRequest, "broken est requis")
+		return
+	}
+
+	execution := s.simulationCourante()
+	if execution == nil {
+		repondreErreur(w, http.StatusNotFound, "aucune simulation")
+		return
+	}
+	if !execution.estEnCours() {
+		repondreErreur(w, http.StatusConflict, "la simulation est terminée")
+		return
+	}
+	station := execution.simu.StationByID(stationID)
+	if station == nil {
+		repondreErreur(w, http.StatusNotFound, "station introuvable")
+		return
+	}
+
+	select {
+	case station.Inbox() <- messages.StationBreakdownMessage{Broken: *requete.Broken}:
+		repondreJSON(w, http.StatusAccepted, map[string]string{"status": "queued"})
+	case <-execution.termine:
+		repondreErreur(w, http.StatusConflict, "la simulation est terminée")
+	case <-r.Context().Done():
+		return
+	}
+}
+
+func parserIDStation(brut string) (types.StationID, error) {
+	reste, ok := strings.CutPrefix(brut, "station-")
+	if !ok {
+		return 0, fmt.Errorf("identifiant de station invalide")
+	}
+	id, err := strconv.Atoi(reste)
+	if err != nil || id <= 0 || fmt.Sprintf("station-%d", id) != brut {
+		return 0, fmt.Errorf("identifiant de station invalide")
+	}
+	return types.StationID(id), nil
 }
 
 func lireIntervalleInitial(r *http.Request) (time.Duration, error) {

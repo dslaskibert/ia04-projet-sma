@@ -754,3 +754,153 @@ func TestServeurRefuseSuppressionVoitureEnFileOuEnCharge(t *testing.T) {
 		t.Fatalf("états non observés: fileTestee=%v, chargeTestee=%v", fileTestee, chargeTestee)
 	}
 }
+
+func TestServeurMetEnPanneEtRepareUneStation(t *testing.T) {
+	serveur := httptest.NewServer(backend.NouveauServeur().Handler())
+	defer serveur.Close()
+
+	for _, id := range []string{"station-0", "station--1", "station-01", "station-abc", "1"} {
+		reponse, err := serveur.Client().Post(serveur.URL+"/api/simulation/stations/"+id+"/breakdown", "application/json", strings.NewReader(`{"broken":true}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		reponse.Body.Close()
+		if reponse.StatusCode != http.StatusBadRequest {
+			t.Fatalf("id %q = %d, attendu 400", id, reponse.StatusCode)
+		}
+	}
+
+	for _, corps := range []string{
+		`{`,
+		`{}`,
+		`{"broken":null}`,
+		`{"broken":"true"}`,
+		`{"broken":true,"inconnu":1}`,
+		`{"broken":true}{"broken":false}`,
+	} {
+		reponse, err := serveur.Client().Post(serveur.URL+"/api/simulation/stations/station-1/breakdown", "application/json", strings.NewReader(corps))
+		if err != nil {
+			t.Fatal(err)
+		}
+		reponse.Body.Close()
+		if reponse.StatusCode != http.StatusBadRequest {
+			t.Fatalf("corps %s = %d, attendu 400", corps, reponse.StatusCode)
+		}
+	}
+
+	reponse, err := serveur.Client().Post(serveur.URL+"/api/simulation/stations/station-1/breakdown", "application/json", strings.NewReader(`{"broken":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reponse.Body.Close()
+	if reponse.StatusCode != http.StatusNotFound {
+		t.Fatalf("sans simulation = %d, attendu 404", reponse.StatusCode)
+	}
+
+	cfg := configurationHTTP(t)
+	cfg.MaxTicks = 6
+	donnees, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reponse, err = serveur.Client().Post(serveur.URL+"/api/simulation?tickIntervalMs=150", "application/json", bytes.NewReader(donnees))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reponse.Body.Close()
+	if reponse.StatusCode != http.StatusAccepted {
+		t.Fatalf("démarrage = %d, attendu 202", reponse.StatusCode)
+	}
+
+	evenements, err := serveur.Client().Get(serveur.URL + "/api/events")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer evenements.Body.Close()
+
+	panneEnvoyee := false
+	panneObservee := false
+	reparationEnvoyee := false
+	reparationObservee := false
+
+	scanner := bufio.NewScanner(evenements.Body)
+	for scanner.Scan() {
+		if !strings.HasPrefix(scanner.Text(), "data: ") {
+			continue
+		}
+		var resultat backend.ResultatBackend
+		if err := json.Unmarshal([]byte(strings.TrimPrefix(scanner.Text(), "data: ")), &resultat); err != nil {
+			t.Fatal(err)
+		}
+		if resultat.Snapshot.Simulation.Status == api.StatusCompleted {
+			continue
+		}
+
+		var statutStation string
+		for _, st := range resultat.Snapshot.Stations {
+			if st.ID == "station-1" {
+				statutStation = st.Status
+				break
+			}
+		}
+
+		if !panneEnvoyee {
+			panneEnvoyee = true
+			inconnue, err := serveur.Client().Post(serveur.URL+"/api/simulation/stations/station-99/breakdown", "application/json", strings.NewReader(`{"broken":true}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			inconnue.Body.Close()
+			if inconnue.StatusCode != http.StatusNotFound {
+				t.Fatalf("station inconnue = %d, attendu 404", inconnue.StatusCode)
+			}
+
+			rep, err := serveur.Client().Post(serveur.URL+"/api/simulation/stations/station-1/breakdown", "application/json", strings.NewReader(`{"broken":true}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var corps map[string]string
+			if err := json.NewDecoder(rep.Body).Decode(&corps); err != nil {
+				rep.Body.Close()
+				t.Fatal(err)
+			}
+			rep.Body.Close()
+			if rep.StatusCode != http.StatusAccepted || corps["status"] != "queued" {
+				t.Fatalf("mise en panne: statut=%d, corps=%v", rep.StatusCode, corps)
+			}
+		} else if !panneObservee && statutStation == "out_of_service" {
+			panneObservee = true
+			reparationEnvoyee = true
+			rep, err := serveur.Client().Post(serveur.URL+"/api/simulation/stations/station-1/breakdown", "application/json", strings.NewReader(`{"broken":false}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var corps map[string]string
+			if err := json.NewDecoder(rep.Body).Decode(&corps); err != nil {
+				rep.Body.Close()
+				t.Fatal(err)
+			}
+			rep.Body.Close()
+			if rep.StatusCode != http.StatusAccepted || corps["status"] != "queued" {
+				t.Fatalf("réparation: statut=%d, corps=%v", rep.StatusCode, corps)
+			}
+		} else if reparationEnvoyee && !reparationObservee && statutStation == "operational" {
+			reparationObservee = true
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if !panneObservee || !reparationObservee {
+		t.Fatalf("états non observés: panneObservee=%v, reparationObservee=%v", panneObservee, reparationObservee)
+	}
+
+	reponse, err = serveur.Client().Post(serveur.URL+"/api/simulation/stations/station-1/breakdown", "application/json", strings.NewReader(`{"broken":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reponse.Body.Close()
+	if reponse.StatusCode != http.StatusConflict {
+		t.Fatalf("après fin = %d, attendu 409", reponse.StatusCode)
+	}
+}
