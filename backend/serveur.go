@@ -57,6 +57,7 @@ func (s *Serveur) Handler() http.Handler {
 	mux.HandleFunc("POST /api/simulation/cars", s.ajouterVoiture)
 	mux.HandleFunc("DELETE /api/simulation/cars/{id}", s.supprimerVoiture)
 	mux.HandleFunc("POST /api/simulation/stations/{id}/breakdown", s.modifierPanneStation)
+	mux.HandleFunc("POST /api/simulation/edges", s.modifierArete)
 	mux.HandleFunc("GET /api/map", s.envoyerCarte)
 	mux.HandleFunc("GET /api/events", s.envoyerEvenements)
 	return avecCORS(mux)
@@ -336,6 +337,67 @@ func parserIDStation(brut string) (types.StationID, error) {
 	return types.StationID(id), nil
 }
 
+func (s *Serveur) modifierArete(w http.ResponseWriter, r *http.Request) {
+	var requete struct {
+		FromNodeID *string `json:"fromNodeId"`
+		ToNodeID   *string `json:"toNodeId"`
+		Disabled   *bool   `json:"disabled"`
+	}
+	decodeur := json.NewDecoder(r.Body)
+	decodeur.DisallowUnknownFields()
+	if err := decodeur.Decode(&requete); err != nil {
+		repondreErreur(w, http.StatusBadRequest, "JSON invalide: "+err.Error())
+		return
+	}
+	var supplement any
+	if err := decodeur.Decode(&supplement); err != io.EOF {
+		repondreErreur(w, http.StatusBadRequest, "JSON invalide: plusieurs valeurs reçues")
+		return
+	}
+	if requete.FromNodeID == nil || requete.ToNodeID == nil || requete.Disabled == nil {
+		repondreErreur(w, http.StatusBadRequest, "fromNodeId, toNodeId et disabled sont requis")
+		return
+	}
+	fromID, err := parserIDNoeud(*requete.FromNodeID)
+	if err != nil {
+		repondreErreur(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	toID, err := parserIDNoeud(*requete.ToNodeID)
+	if err != nil {
+		repondreErreur(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	execution := s.simulationCourante()
+	if execution == nil {
+		repondreErreur(w, http.StatusNotFound, "aucune simulation")
+		return
+	}
+	if !execution.estEnCours() {
+		repondreErreur(w, http.StatusConflict, "la simulation est terminée")
+		return
+	}
+	if !execution.areteExiste(*requete.FromNodeID, *requete.ToNodeID) {
+		repondreErreur(w, http.StatusNotFound, "arête introuvable")
+		return
+	}
+	execution.simu.ToggleEdge(fromID, toID, *requete.Disabled)
+	repondreJSON(w, http.StatusAccepted, map[string]string{"status": "queued"})
+}
+
+func parserIDNoeud(brut string) (types.NodeID, error) {
+	reste, ok := strings.CutPrefix(brut, "node-")
+	if !ok {
+		return 0, fmt.Errorf("identifiant de nœud invalide")
+	}
+	id, err := strconv.Atoi(reste)
+	if err != nil || id < 0 || fmt.Sprintf("node-%d", id) != brut {
+		return 0, fmt.Errorf("identifiant de nœud invalide")
+	}
+	return types.NodeID(id), nil
+}
+
 func lireIntervalleInitial(r *http.Request) (time.Duration, error) {
 	parametres := r.URL.Query()
 	if !parametres.Has("tickIntervalMs") {
@@ -454,6 +516,16 @@ func (e *simulationHTTP) statutVoiture(id string) (api.CarStatus, bool) {
 		}
 	}
 	return "", false
+}
+
+func (e *simulationHTTP) areteExiste(fromID, toID string) bool {
+	for _, arete := range e.carte.Edges {
+		if (arete.FromNodeID == fromID && arete.ToNodeID == toID) ||
+			(arete.FromNodeID == toID && arete.ToNodeID == fromID) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Serveur) deconnecterClient() {

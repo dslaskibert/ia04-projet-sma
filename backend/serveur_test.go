@@ -904,3 +904,154 @@ func TestServeurMetEnPanneEtRepareUneStation(t *testing.T) {
 		t.Fatalf("après fin = %d, attendu 409", reponse.StatusCode)
 	}
 }
+
+func TestServeurCoupeEtRetablitUneArete(t *testing.T) {
+	serveur := httptest.NewServer(backend.NouveauServeur().Handler())
+	defer serveur.Close()
+
+	for _, corps := range []string{
+		`{`,
+		`{}`,
+		`{"fromNodeId":"node-0","toNodeId":"node-1"}`,
+		`{"fromNodeId":"node-0","toNodeId":"node-1","disabled":null}`,
+		`{"fromNodeId":null,"toNodeId":"node-1","disabled":true}`,
+		`{"fromNodeId":"node-0","toNodeId":null,"disabled":true}`,
+		`{"fromNodeId":"node-0","toNodeId":"node-1","disabled":"true"}`,
+		`{"fromNodeId":"node--1","toNodeId":"node-1","disabled":true}`,
+		`{"fromNodeId":"node-01","toNodeId":"node-1","disabled":true}`,
+		`{"fromNodeId":"node-0","toNodeId":"node-abc","disabled":true}`,
+		`{"fromNodeId":"0","toNodeId":"node-1","disabled":true}`,
+		`{"fromNodeId":"node-0","toNodeId":"node-1","disabled":true,"inconnu":1}`,
+		`{"fromNodeId":"node-0","toNodeId":"node-1","disabled":true}{"fromNodeId":"node-0","toNodeId":"node-1","disabled":false}`,
+	} {
+		reponse, err := serveur.Client().Post(serveur.URL+"/api/simulation/edges", "application/json", strings.NewReader(corps))
+		if err != nil {
+			t.Fatal(err)
+		}
+		reponse.Body.Close()
+		if reponse.StatusCode != http.StatusBadRequest {
+			t.Fatalf("corps %s = %d, attendu 400", corps, reponse.StatusCode)
+		}
+	}
+
+	reponse, err := serveur.Client().Post(serveur.URL+"/api/simulation/edges", "application/json", strings.NewReader(`{"fromNodeId":"node-0","toNodeId":"node-1","disabled":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reponse.Body.Close()
+	if reponse.StatusCode != http.StatusNotFound {
+		t.Fatalf("sans simulation = %d, attendu 404", reponse.StatusCode)
+	}
+
+	cfg := configurationHTTP(t)
+	cfg.MaxTicks = 6
+	donnees, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reponse, err = serveur.Client().Post(serveur.URL+"/api/simulation?tickIntervalMs=150", "application/json", bytes.NewReader(donnees))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reponse.Body.Close()
+	if reponse.StatusCode != http.StatusAccepted {
+		t.Fatalf("démarrage = %d, attendu 202", reponse.StatusCode)
+	}
+
+	evenements, err := serveur.Client().Get(serveur.URL + "/api/events")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer evenements.Body.Close()
+
+	coupureEnvoyee := false
+	coupureObservee := false
+	retablissementEnvoye := false
+	retablissementObserve := false
+
+	scanner := bufio.NewScanner(evenements.Body)
+	for scanner.Scan() {
+		if !strings.HasPrefix(scanner.Text(), "data: ") {
+			continue
+		}
+		var resultat backend.ResultatBackend
+		if err := json.Unmarshal([]byte(strings.TrimPrefix(scanner.Text(), "data: ")), &resultat); err != nil {
+			t.Fatal(err)
+		}
+		if resultat.Snapshot.Simulation.Status == api.StatusCompleted {
+			continue
+		}
+
+		areteCoupee := false
+		for _, edge := range resultat.Snapshot.DisabledEdges {
+			if edge.FromNodeID == "node-0" && edge.ToNodeID == "node-1" {
+				areteCoupee = true
+				break
+			}
+		}
+
+		if !coupureEnvoyee {
+			coupureEnvoyee = true
+			for _, corps := range []string{
+				`{"fromNodeId":"node-0","toNodeId":"node-999","disabled":true}`,
+				`{"fromNodeId":"node-0","toNodeId":"node-11","disabled":true}`,
+			} {
+				rep, err := serveur.Client().Post(serveur.URL+"/api/simulation/edges", "application/json", strings.NewReader(corps))
+				if err != nil {
+					t.Fatal(err)
+				}
+				rep.Body.Close()
+				if rep.StatusCode != http.StatusNotFound {
+					t.Fatalf("arête inexistante %s = %d, attendu 404", corps, rep.StatusCode)
+				}
+			}
+
+			rep, err := serveur.Client().Post(serveur.URL+"/api/simulation/edges", "application/json", strings.NewReader(`{"fromNodeId":"node-1","toNodeId":"node-0","disabled":true}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var corps map[string]string
+			if err := json.NewDecoder(rep.Body).Decode(&corps); err != nil {
+				rep.Body.Close()
+				t.Fatal(err)
+			}
+			rep.Body.Close()
+			if rep.StatusCode != http.StatusAccepted || corps["status"] != "queued" {
+				t.Fatalf("coupure arête: statut=%d, corps=%v", rep.StatusCode, corps)
+			}
+		} else if !coupureObservee && areteCoupee {
+			coupureObservee = true
+			retablissementEnvoye = true
+			rep, err := serveur.Client().Post(serveur.URL+"/api/simulation/edges", "application/json", strings.NewReader(`{"fromNodeId":"node-0","toNodeId":"node-1","disabled":false}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var corps map[string]string
+			if err := json.NewDecoder(rep.Body).Decode(&corps); err != nil {
+				rep.Body.Close()
+				t.Fatal(err)
+			}
+			rep.Body.Close()
+			if rep.StatusCode != http.StatusAccepted || corps["status"] != "queued" {
+				t.Fatalf("rétablissement arête: statut=%d, corps=%v", rep.StatusCode, corps)
+			}
+		} else if retablissementEnvoye && !retablissementObserve && len(resultat.Snapshot.DisabledEdges) == 0 {
+			retablissementObserve = true
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if !coupureObservee || !retablissementObserve {
+		t.Fatalf("états non observés: coupureObservee=%v, retablissementObserve=%v", coupureObservee, retablissementObserve)
+	}
+
+	reponse, err = serveur.Client().Post(serveur.URL+"/api/simulation/edges", "application/json", strings.NewReader(`{"fromNodeId":"node-0","toNodeId":"node-1","disabled":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reponse.Body.Close()
+	if reponse.StatusCode != http.StatusConflict {
+		t.Fatalf("après fin = %d, attendu 409", reponse.StatusCode)
+	}
+}
