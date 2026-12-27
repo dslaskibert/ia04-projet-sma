@@ -1,3 +1,8 @@
+import {
+  DEFAULT_TICK_INTERVAL_MS,
+  ENGINE_SPEED_OPTIONS,
+} from '../../services/simulationApi';
+import type { EngineTickIntervalMs } from '../../services/simulationApi';
 import type { Config } from '../../types';
 import {
   formatNumberInput,
@@ -8,13 +13,17 @@ import type { ConfigErrors } from '../../utils/validateConfig';
 interface GeneralSectionProps {
   config: Config;
   errors: ConfigErrors;
+  initialTickIntervalMs?: EngineTickIntervalMs;
   onChange: (patch: Partial<Pick<Config, 'Seed' | 'MaxTicks' | 'StartHour'>>) => void;
+  onChangeInitialTickIntervalMs?: (tickIntervalMs: EngineTickIntervalMs) => void;
 }
 
 export function GeneralSection({
   config,
   errors,
+  initialTickIntervalMs = DEFAULT_TICK_INTERVAL_MS,
   onChange,
+  onChangeInitialTickIntervalMs,
 }: GeneralSectionProps) {
   return (
     <section className="config-section" aria-labelledby="config-general-title">
@@ -86,6 +95,29 @@ export function GeneralSection({
               {errors['StartHour']}
             </span>
           )}
+        </div>
+
+        <div className="config-field">
+          <label htmlFor="cfg-tick-interval">Vitesse initiale du moteur</label>
+          <select
+            id="cfg-tick-interval"
+            value={String(initialTickIntervalMs)}
+            onChange={(e) =>
+              onChangeInitialTickIntervalMs?.(
+                Number(e.target.value) as EngineTickIntervalMs,
+              )
+            }
+          >
+            {ENGINE_SPEED_OPTIONS.map((opt) => (
+              <option key={opt.value} value={String(opt.value)}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+          <span className="field-hint">
+            Intervalle réel entre deux ticks (un tick reste une minute simulée ;
+            0 ms = vitesse maximale).
+          </span>
         </div>
       </div>
     </section>

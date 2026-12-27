@@ -19,6 +19,20 @@ export const DEFAULT_BACKEND_URL = 'http://localhost:8080';
 export const DEFAULT_TICK_INTERVAL_MS = 250;
 export const MAX_TICK_INTERVAL_MS = 1000;
 
+export type EngineTickIntervalMs = 1000 | 500 | 250 | 100 | 50 | 0;
+
+export const ENGINE_SPEED_OPTIONS: readonly {
+  value: EngineTickIntervalMs;
+  label: string;
+}[] = [
+  { value: 1000, label: '1000 ms (très lent)' },
+  { value: 500, label: '500 ms (lent)' },
+  { value: 250, label: '250 ms (normal)' },
+  { value: 100, label: '100 ms (rapide)' },
+  { value: 50, label: '50 ms (très rapide)' },
+  { value: 0, label: '0 ms (vitesse maximale)' },
+] as const;
+
 export type ActiveInfoBoardMode = Exclude<InfoBoardMode, ''>;
 
 export interface BackendApiOptions {

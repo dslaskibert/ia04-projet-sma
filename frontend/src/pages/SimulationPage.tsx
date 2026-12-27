@@ -16,6 +16,11 @@ export function SimulationPage({ results }: SimulationPageProps) {
   const {
     activeRun,
     isStarting,
+    isBackendRunning,
+    isCompleted,
+    engineTickIntervalMs,
+    isUpdatingSpeed,
+    controlError,
     streamError,
     streamClosedUnexpectedly,
     invalidMessageCount,
@@ -42,6 +47,7 @@ export function SimulationPage({ results }: SimulationPageProps) {
     stepHistoryPrev,
     stepHistoryNext,
     followLatest,
+    changeEngineSpeed,
     reconnectStream,
   } = results;
 
@@ -81,6 +87,7 @@ export function SimulationPage({ results }: SimulationPageProps) {
   }, [selectedAgent, selectionContextKey]);
 
   const hasResults = activeRun !== null && uniqueTicksCount > 0;
+  const historyControlsAvailable = hasResults && isCompleted && !isBackendRunning;
 
   const resolvedSelection = resolveSelectedAgent(
     selectedAgent,
@@ -92,7 +99,11 @@ export function SimulationPage({ results }: SimulationPageProps) {
   return (
     <div>
       <SimulationToolbar
-        available={hasResults}
+        isBackendRunning={isBackendRunning}
+        engineTickIntervalMs={engineTickIntervalMs}
+        isUpdatingSpeed={isUpdatingSpeed}
+        onEngineSpeedChange={changeEngineSpeed}
+        available={historyControlsAvailable}
         playbackStatus={visualPlaybackStatus}
         viewedIndex={viewedIndex}
         uniqueTicksCount={uniqueTicksCount}
@@ -104,18 +115,26 @@ export function SimulationPage({ results }: SimulationPageProps) {
         onSpeedChange={setSpeed}
       />
 
-      <HistoryNavigationBar
-        available={hasResults}
-        viewedTick={viewedTick}
-        latestTick={latestTick}
-        viewedIndex={viewedIndex}
-        uniqueTicksCount={uniqueTicksCount}
-        isViewingLatest={isViewingLatest}
-        onSelectIndex={selectIndex}
-        onStepPrevious={stepHistoryPrev}
-        onStepNext={stepHistoryNext}
-        onFollowLatest={followLatest}
-      />
+      {!isBackendRunning && (
+        <HistoryNavigationBar
+          available={historyControlsAvailable}
+          viewedTick={viewedTick}
+          latestTick={latestTick}
+          viewedIndex={viewedIndex}
+          uniqueTicksCount={uniqueTicksCount}
+          isViewingLatest={isViewingLatest}
+          onSelectIndex={selectIndex}
+          onStepPrevious={stepHistoryPrev}
+          onStepNext={stepHistoryNext}
+          onFollowLatest={followLatest}
+        />
+      )}
+
+      {controlError && (
+        <div className="demo-notice-bar demo-notice-error" role="alert">
+          <span>{controlError}</span>
+        </div>
+      )}
 
       {streamError && (
         <div className="demo-notice-bar demo-notice-error" role="alert">

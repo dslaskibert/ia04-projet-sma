@@ -1,3 +1,8 @@
+import {
+  DEFAULT_TICK_INTERVAL_MS,
+  ENGINE_SPEED_OPTIONS,
+} from '../services/simulationApi';
+import type { EngineTickIntervalMs } from '../services/simulationApi';
 import { PLAYBACK_SPEEDS } from '../utils/snapshotPlayback';
 import type {
   PlaybackSpeedMs,
@@ -5,6 +10,10 @@ import type {
 } from '../utils/snapshotPlayback';
 
 interface SimulationToolbarProps {
+  isBackendRunning?: boolean;
+  engineTickIntervalMs?: EngineTickIntervalMs;
+  isUpdatingSpeed?: boolean;
+  onEngineSpeedChange?: (tickIntervalMs: EngineTickIntervalMs) => void;
   available?: boolean;
   playbackStatus?: PlaybackStatus;
   viewedIndex?: number;
@@ -18,10 +27,14 @@ interface SimulationToolbarProps {
 }
 
 /**
- * Contrôles de visualisation locale sur l'historique reçu.
- * Ne pilote jamais le moteur Go ni l'interruption de la réception SSE.
+ * Pendant l'exécution : contrôle uniquement la vitesse réelle du moteur.
+ * Après la fin : contrôle uniquement la visualisation locale de l'historique reçu.
  */
 export function SimulationToolbar({
+  isBackendRunning = false,
+  engineTickIntervalMs = DEFAULT_TICK_INTERVAL_MS,
+  isUpdatingSpeed = false,
+  onEngineSpeedChange,
   available = false,
   playbackStatus = 'ready',
   viewedIndex = 0,
@@ -33,6 +46,36 @@ export function SimulationToolbar({
   onReset,
   onSpeedChange,
 }: SimulationToolbarProps) {
+  if (isBackendRunning) {
+    return (
+      <div
+        className="toolbar"
+        role="region"
+        aria-label="Contrôles de la simulation en cours"
+      >
+        <label className="toolbar-speed">
+          <span>Vitesse du moteur</span>
+          <select
+            disabled={isUpdatingSpeed}
+            value={String(engineTickIntervalMs)}
+            title="Modifier l’intervalle réel entre deux ticks (un tick reste une minute simulée ; 0 ms = vitesse maximale)"
+            onChange={(e) =>
+              onEngineSpeedChange?.(
+                Number(e.target.value) as EngineTickIntervalMs,
+              )
+            }
+          >
+            {ENGINE_SPEED_OPTIONS.map((opt) => (
+              <option key={opt.value} value={String(opt.value)}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+    );
+  }
+
   const hasMultipleTicks = available && uniqueTicksCount > 1;
   const isPlaying = hasMultipleTicks && playbackStatus === 'playing';
   const canStepNext =
@@ -51,8 +94,8 @@ export function SimulationToolbar({
         disabled={!hasMultipleTicks}
         title={
           isPlaying
-            ? 'Mettre en pause la relecture visuelle locale (sans interrompre le moteur ni le flux SSE)'
-            : 'Relire localement les ticks reçus (sans incidence sur l’exécution du moteur)'
+            ? 'Mettre en pause la relecture visuelle locale'
+            : 'Relire localement les ticks reçus'
         }
         onClick={isPlaying ? onPause : onPlay}
       >

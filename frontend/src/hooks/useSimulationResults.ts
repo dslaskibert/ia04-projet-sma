@@ -8,10 +8,13 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  DEFAULT_TICK_INTERVAL_MS,
   fetchSimulationMap,
   getSimulationEventsUrl,
   startSimulation,
+  updateSimulationSpeed,
 } from '../services/simulationApi';
+import type { EngineTickIntervalMs } from '../services/simulationApi';
 import { createSimulationStreamManager } from '../services/simulationStream';
 import type {
   SimulationStreamManager,
@@ -74,6 +77,9 @@ interface BackendSessionState {
   streamError: string | null;
   streamClosedUnexpectedly: boolean;
   isBackendRunning: boolean;
+  engineTickIntervalMs: EngineTickIntervalMs;
+  isUpdatingSpeed: boolean;
+  controlError: string | null;
   invalidMessageCount: number;
   lastInvalidMessageError: string | null;
 }
@@ -92,6 +98,9 @@ export interface SimulationResultsController {
   isStarting: boolean;
   isBackendRunning: boolean;
   startError: string | null;
+  engineTickIntervalMs: EngineTickIntervalMs;
+  isUpdatingSpeed: boolean;
+  controlError: string | null;
   streamStatus: StreamConnectionStatus;
   streamError: string | null;
   streamClosedUnexpectedly: boolean;
@@ -136,7 +145,12 @@ export interface SimulationResultsController {
   followLatest: () => void;
 
   /** Cycle HTTP/SSE complet avec le backend Go. */
-  launchSimulation: (config: Config, presetId: PresetId) => Promise<boolean>;
+  launchSimulation: (
+    config: Config,
+    presetId: PresetId,
+    tickIntervalMs?: EngineTickIntervalMs,
+  ) => Promise<boolean>;
+  changeEngineSpeed: (tickIntervalMs: EngineTickIntervalMs) => Promise<boolean>;
   reconnectStream: () => void;
   clearStartError: () => void;
   connectBackendStream: (options: ConnectBackendStreamOptions) => void;
@@ -168,18 +182,26 @@ export function useSimulationResults(
     streamError: null,
     streamClosedUnexpectedly: false,
     isBackendRunning: false,
+    engineTickIntervalMs: DEFAULT_TICK_INTERVAL_MS,
+    isUpdatingSpeed: false,
+    controlError: null,
     invalidMessageCount: 0,
     lastInvalidMessageError: null,
   }));
 
   const isStartingRef = useRef(false);
   const isBackendRunningRef = useRef(false);
+  const isCompletedRef = useRef(false);
+  const isUpdatingSpeedRef = useRef(false);
+  const activeRunIdRef = useRef('idle-0');
   const runCounterRef = useRef(0);
   const streamManagerRef = useRef<SimulationStreamManager | null>(null);
 
   useEffect(() => {
     isBackendRunningRef.current = session.isBackendRunning;
-  }, [session.isBackendRunning]);
+    isCompletedRef.current = session.history.isCompleted;
+    activeRunIdRef.current = session.history.runId;
+  }, [session.isBackendRunning, session.history.isCompleted, session.history.runId]);
 
   // Fermeture propre de l'EventSource au démontage
   useEffect(() => {
@@ -264,12 +286,14 @@ export function useSimulationResults(
             const completed = nextHistory.isCompleted;
             if (completed) {
               isBackendRunningRef.current = false;
+              isCompletedRef.current = true;
             }
             return {
               ...prev,
               streamError: null,
               streamClosedUnexpectedly: false,
               isBackendRunning: completed ? false : prev.isBackendRunning,
+              isUpdatingSpeed: completed ? false : prev.isUpdatingSpeed,
               history: nextHistory,
             };
           });
@@ -314,7 +338,11 @@ export function useSimulationResults(
   );
 
   const launchSimulation = useCallback(
-    async (targetConfig: Config, targetPresetId: PresetId): Promise<boolean> => {
+    async (
+      targetConfig: Config,
+      targetPresetId: PresetId,
+      tickIntervalMs: EngineTickIntervalMs = DEFAULT_TICK_INTERVAL_MS,
+    ): Promise<boolean> => {
       if (isStartingRef.current || isBackendRunningRef.current) {
         return false;
       }
@@ -336,7 +364,10 @@ export function useSimulationResults(
       streamManagerRef.current?.disconnect();
 
       try {
-        await startSimulation(targetConfig, { baseUrl: backendBaseUrl });
+        await startSimulation(targetConfig, {
+          baseUrl: backendBaseUrl,
+          tickIntervalMs,
+        });
 
         let loadedMap: MapDefinition;
         try {
@@ -357,6 +388,9 @@ export function useSimulationResults(
         const scenarioLabel = resolveScenarioLabel(targetConfig, targetPresetId);
 
         isBackendRunningRef.current = true;
+        isCompletedRef.current = false;
+        isUpdatingSpeedRef.current = false;
+        activeRunIdRef.current = runId;
         setSession({
           activeRun: {
             runId,
@@ -370,6 +404,9 @@ export function useSimulationResults(
           streamError: null,
           streamClosedUnexpectedly: false,
           isBackendRunning: true,
+          engineTickIntervalMs: tickIntervalMs,
+          isUpdatingSpeed: false,
+          controlError: null,
           invalidMessageCount: 0,
           lastInvalidMessageError: null,
         });
@@ -393,6 +430,64 @@ export function useSimulationResults(
       }
     },
     [backendBaseUrl, attachStream],
+  );
+
+  const changeEngineSpeed = useCallback(
+    async (nextIntervalMs: EngineTickIntervalMs): Promise<boolean> => {
+      if (!isBackendRunningRef.current || isUpdatingSpeedRef.current) {
+        return false;
+      }
+
+      const requestRunId = activeRunIdRef.current;
+      isUpdatingSpeedRef.current = true;
+      setSession((prev) => ({
+        ...prev,
+        isUpdatingSpeed: true,
+        controlError: null,
+      }));
+
+      try {
+        const res = await updateSimulationSpeed(nextIntervalMs, {
+          baseUrl: backendBaseUrl,
+        });
+        setSession((prev) =>
+          prev.history.runId === requestRunId
+            ? {
+                ...prev,
+                engineTickIntervalMs:
+                  res.tickIntervalMs as EngineTickIntervalMs,
+                isUpdatingSpeed: false,
+                controlError: null,
+              }
+            : prev,
+        );
+        return true;
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : 'Impossible de modifier la vitesse du moteur.';
+        setSession((prev) => {
+          if (prev.history.runId !== requestRunId) {
+            return prev;
+          }
+          if (prev.history.isCompleted) {
+            return { ...prev, isUpdatingSpeed: false };
+          }
+          return {
+            ...prev,
+            isUpdatingSpeed: false,
+            controlError: msg,
+          };
+        });
+        return false;
+      } finally {
+        if (activeRunIdRef.current === requestRunId) {
+          isUpdatingSpeedRef.current = false;
+        }
+      }
+    },
+    [backendBaseUrl],
   );
 
   const reconnectStream = useCallback(() => {
@@ -478,8 +573,11 @@ export function useSimulationResults(
     [],
   );
 
-  // Contrôles de visualisation locale uniquement (jamais d'action distante sur le moteur)
+  // Contrôles de visualisation locale uniquement (actifs uniquement après la fin de la simulation)
   const play = useCallback(() => {
+    if (isBackendRunningRef.current || !isCompletedRef.current) {
+      return;
+    }
     setSession((prev) => {
       const count = prev.history.entries.length;
       if (count <= 1) {
@@ -502,11 +600,17 @@ export function useSimulationResults(
   }, []);
 
   const stepNext = useCallback(() => {
+    if (isBackendRunningRef.current || !isCompletedRef.current) {
+      return;
+    }
     setVisualPlaying(false);
     updateHistory(stepHistoryNext);
   }, [updateHistory]);
 
   const reset = useCallback(() => {
+    if (isBackendRunningRef.current || !isCompletedRef.current) {
+      return;
+    }
     setVisualPlaying(false);
     updateHistory((history) => selectHistoryIndex(history, 0));
   }, [updateHistory]);
@@ -517,6 +621,9 @@ export function useSimulationResults(
 
   const selectTick = useCallback(
     (tick: number) => {
+      if (isBackendRunningRef.current || !isCompletedRef.current) {
+        return;
+      }
       setVisualPlaying(false);
       updateHistory((history) => selectHistoryTick(history, tick));
     },
@@ -525,6 +632,9 @@ export function useSimulationResults(
 
   const selectIndex = useCallback(
     (index: number) => {
+      if (isBackendRunningRef.current || !isCompletedRef.current) {
+        return;
+      }
       setVisualPlaying(false);
       updateHistory((history) => selectHistoryIndex(history, index));
     },
@@ -532,11 +642,17 @@ export function useSimulationResults(
   );
 
   const stepHistoryPrev = useCallback(() => {
+    if (isBackendRunningRef.current || !isCompletedRef.current) {
+      return;
+    }
     setVisualPlaying(false);
     updateHistory(stepHistoryPrevious);
   }, [updateHistory]);
 
   const stepHistoryForward = useCallback(() => {
+    if (isBackendRunningRef.current || !isCompletedRef.current) {
+      return;
+    }
     setVisualPlaying(false);
     updateHistory(stepHistoryNext);
   }, [updateHistory]);
@@ -571,6 +687,9 @@ export function useSimulationResults(
     isStarting,
     isBackendRunning: session.isBackendRunning,
     startError,
+    engineTickIntervalMs: session.engineTickIntervalMs,
+    isUpdatingSpeed: session.isUpdatingSpeed,
+    controlError: session.controlError,
     streamStatus: session.streamStatus,
     streamError: session.streamError,
     streamClosedUnexpectedly: session.streamClosedUnexpectedly,
@@ -611,6 +730,7 @@ export function useSimulationResults(
     followLatest,
 
     launchSimulation,
+    changeEngineSpeed,
     reconnectStream,
     clearStartError,
     connectBackendStream,

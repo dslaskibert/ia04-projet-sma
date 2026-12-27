@@ -5,6 +5,8 @@ import { useSimulationResults } from './hooks/useSimulationResults';
 import { ConfigurationPage } from './pages/ConfigurationPage';
 import { ResultsPage } from './pages/ResultsPage';
 import { SimulationPage } from './pages/SimulationPage';
+import { DEFAULT_TICK_INTERVAL_MS } from './services/simulationApi';
+import type { EngineTickIntervalMs } from './services/simulationApi';
 import type { Config } from './types';
 import {
   createConfigFromPreset,
@@ -28,6 +30,8 @@ export function App({
   const [config, setConfig] = useState<Config>(() =>
     createConfigFromPreset(initialPresetId),
   );
+  const [initialTickIntervalMs, setInitialTickIntervalMs] =
+    useState<EngineTickIntervalMs>(DEFAULT_TICK_INTERVAL_MS);
   const results = useSimulationResults(backendBaseUrl);
 
   const handleSelectPreset = (nextPresetId: PresetId) => {
@@ -38,6 +42,7 @@ export function App({
 
   const handleResetPreset = () => {
     setConfig(createConfigFromPreset(presetId));
+    setInitialTickIntervalMs(DEFAULT_TICK_INTERVAL_MS);
     results.clearStartError();
   };
 
@@ -49,7 +54,11 @@ export function App({
   };
 
   const handleLaunchSimulation = async () => {
-    const started = await results.launchSimulation(config, presetId);
+    const started = await results.launchSimulation(
+      config,
+      presetId,
+      initialTickIntervalMs,
+    );
     if (started) {
       setCurrentPage('simulation');
     }
@@ -62,12 +71,14 @@ export function App({
         <ConfigurationPage
           presetId={presetId}
           config={config}
+          initialTickIntervalMs={initialTickIntervalMs}
           isStarting={results.isStarting}
           isBackendRunning={results.isBackendRunning}
           startError={results.startError}
           onSelectPreset={handleSelectPreset}
           onResetPreset={handleResetPreset}
           onChangeConfig={handleChangeConfig}
+          onChangeInitialTickIntervalMs={setInitialTickIntervalMs}
           onLaunchSimulation={handleLaunchSimulation}
         />
       )}
