@@ -410,3 +410,105 @@ func TestBackendCalculeLaDureeDepuisLeTickEtRemplaceUnTickRepete(t *testing.T) {
 		t.Fatalf("statut du dernier résultat = %s, attendu completed", resultatsRecus[4].Snapshot.Simulation.Status)
 	}
 }
+
+func TestBackendPreserveStatistiquesCumuleesAvecPopulationDynamique(t *testing.T) {
+	snapshots := make(chan api.SimulationSnapshot, 5)
+	resultats := make(chan backend.ResultatBackend)
+
+	snapshots <- api.SimulationSnapshot{
+		Simulation: api.SimulationState{ID: "sim-1", Tick: 1, Status: api.StatusRunning},
+		Cars: []api.CarState{
+			{ID: "car-1", Status: api.CarMoving, DistanceKm: 10, WaitingTimeMin: 2, ChargingTimeMin: 3},
+			{ID: "car-2", Status: api.CarStranded, DistanceKm: 20, WaitingTimeMin: 1, ChargingTimeMin: 4},
+		},
+	}
+	snapshots <- api.SimulationSnapshot{
+		Simulation: api.SimulationState{ID: "sim-1", Tick: 2, Status: api.StatusRunning},
+		Cars: []api.CarState{
+			{ID: "car-1", Status: api.CarMoving, DistanceKm: 15, WaitingTimeMin: 2, ChargingTimeMin: 3},
+			{ID: "car-2", Status: api.CarStranded, DistanceKm: 20, WaitingTimeMin: 1, ChargingTimeMin: 4},
+			{ID: "car-3", Status: api.CarMoving, DistanceKm: 0, WaitingTimeMin: 0, ChargingTimeMin: 0},
+		},
+	}
+	snapshots <- api.SimulationSnapshot{
+		Simulation: api.SimulationState{ID: "sim-1", Tick: 3, Status: api.StatusRunning},
+		Cars: []api.CarState{
+			{ID: "car-1", Status: api.CarMoving, DistanceKm: 20, WaitingTimeMin: 2, ChargingTimeMin: 5},
+			{ID: "car-3", Status: api.CarMoving, DistanceKm: 5, WaitingTimeMin: 4, ChargingTimeMin: 0},
+		},
+	}
+	dernier := api.SimulationSnapshot{
+		Simulation: api.SimulationState{ID: "sim-1", Tick: 4, Status: api.StatusRunning},
+		Cars:       []api.CarState{},
+	}
+	snapshots <- dernier
+	dernier.Simulation.Status = api.StatusCompleted
+	snapshots <- dernier
+	close(snapshots)
+
+	go backend.ConsommerSnapshots(snapshots, resultats)
+	var recus []backend.ResultatBackend
+	for resultat := range resultats {
+		recus = append(recus, resultat)
+	}
+
+	if len(recus) != 5 {
+		t.Fatalf("nombre de résultats = %d, attendu 5", len(recus))
+	}
+
+	// Tick 2 : ajout de car-3 (0 km) fait légitimement baisser la distance moyenne (35 / 3)
+	if recus[1].StatistiquesCumulees.DistanceTotaleParcourue != 35 ||
+		recus[1].StatistiquesCumulees.DistanceMoyenneParcourue != 35.0/3.0 ||
+		recus[1].StatistiquesCumulees.NombreTotalVoituresImmobilisees != 1 {
+		t.Fatalf("tick 2 après ajout = %+v", recus[1].StatistiquesCumulees)
+	}
+
+	// Tick 3 : suppression de car-2 (immobilisée, 20 km, 1 min attente, 4 min charge)
+	if recus[2].Statistiques.NombreVoitures != 2 || recus[2].Statistiques.VoituresImmobilisees != 0 {
+		t.Fatalf("statistiques instantanées tick 3 = %+v", recus[2].Statistiques)
+	}
+	attenduFinal := backend.StatistiquesCumulees{
+		NombreTicksExecutes:             3,
+		DureeSimulee:                    3,
+		TempsTotalAttente:               7,
+		TempsTotalCharge:                9,
+		NombreTotalVoituresImmobilisees: 1,
+		DistanceTotaleParcourue:         45,
+		DistanceMoyenneParcourue:        15,
+	}
+	if !reflect.DeepEqual(recus[2].StatistiquesCumulees, attenduFinal) {
+		t.Fatalf("tick 3 après suppression = %+v, attendu = %+v", recus[2].StatistiquesCumulees, attenduFinal)
+	}
+
+	// Tick 4 : plus aucune voiture présente, les cumuls sont conservés sans division par zéro
+	attenduFinal.NombreTicksExecutes = 4
+	attenduFinal.DureeSimulee = 4
+	if recus[3].Statistiques.NombreVoitures != 0 {
+		t.Fatalf("tick 4 voitures présentes = %d, attendu 0", recus[3].Statistiques.NombreVoitures)
+	}
+	if !reflect.DeepEqual(recus[3].StatistiquesCumulees, attenduFinal) {
+		t.Fatalf("tick 4 sans voiture = %+v, attendu = %+v", recus[3].StatistiquesCumulees, attenduFinal)
+	}
+	if !reflect.DeepEqual(recus[3].StatistiquesCumulees, recus[4].StatistiquesCumulees) {
+		t.Fatalf("tick final répété modifié : %+v puis %+v", recus[3].StatistiquesCumulees, recus[4].StatistiquesCumulees)
+	}
+
+	// Deuxième simulation indépendante : aucune mémoire partagée avec la première
+	snapshotsDeux := make(chan api.SimulationSnapshot, 1)
+	resultatsDeux := make(chan backend.ResultatBackend)
+	snapshotsDeux <- api.SimulationSnapshot{
+		Simulation: api.SimulationState{ID: "sim-2", Tick: 1, Status: api.StatusCompleted},
+		Cars:       []api.CarState{},
+	}
+	close(snapshotsDeux)
+
+	go backend.ConsommerSnapshots(snapshotsDeux, resultatsDeux)
+	resultatDeux := <-resultatsDeux
+	attenduVide := backend.StatistiquesCumulees{
+		NombreTicksExecutes: 1,
+		DureeSimulee:        1,
+	}
+	if !reflect.DeepEqual(resultatDeux.StatistiquesCumulees, attenduVide) {
+		t.Fatalf("seconde simulation polluée : %+v, attendu = %+v", resultatDeux.StatistiquesCumulees, attenduVide)
+	}
+}
