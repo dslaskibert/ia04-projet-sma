@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dslaskibert/ia04-projet-sma/agent/infoboard"
 	"github.com/dslaskibert/ia04-projet-sma/api"
 	"github.com/dslaskibert/ia04-projet-sma/config"
 	"github.com/dslaskibert/ia04-projet-sma/simulation"
@@ -47,6 +48,7 @@ func (s *Serveur) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/simulation", s.demarrerSimulation)
 	mux.HandleFunc("POST /api/simulation/speed", s.modifierVitesse)
+	mux.HandleFunc("POST /api/simulation/infoboard", s.modifierInfoBoard)
 	mux.HandleFunc("GET /api/map", s.envoyerCarte)
 	mux.HandleFunc("GET /api/events", s.envoyerEvenements)
 	return avecCORS(mux)
@@ -157,6 +159,51 @@ func (s *Serveur) modifierVitesse(w http.ResponseWriter, r *http.Request) {
 	}
 	execution.simu.SetTickInterval(intervalle)
 	repondreJSON(w, http.StatusOK, map[string]int64{"tickIntervalMs": *requete.TickIntervalMs})
+}
+
+func (s *Serveur) modifierInfoBoard(w http.ResponseWriter, r *http.Request) {
+	var requete struct {
+		Mode *string `json:"mode"`
+	}
+	decodeur := json.NewDecoder(r.Body)
+	decodeur.DisallowUnknownFields()
+	if err := decodeur.Decode(&requete); err != nil {
+		repondreErreur(w, http.StatusBadRequest, "JSON invalide: "+err.Error())
+		return
+	}
+	var supplement any
+	if err := decodeur.Decode(&supplement); err != io.EOF {
+		repondreErreur(w, http.StatusBadRequest, "JSON invalide: plusieurs valeurs reçues")
+		return
+	}
+	if requete.Mode == nil {
+		repondreErreur(w, http.StatusBadRequest, "mode est requis")
+		return
+	}
+	mode := infoboard.Mode(*requete.Mode)
+	switch mode {
+	case infoboard.ModePerfect, infoboard.ModeDelayed, infoboard.ModeNoisy, infoboard.ModeRelayed:
+	default:
+		repondreErreur(w, http.StatusBadRequest, "mode invalide")
+		return
+	}
+
+	execution := s.simulationCourante()
+	if execution == nil {
+		repondreErreur(w, http.StatusNotFound, "aucune simulation")
+		return
+	}
+	if !execution.estEnCours() {
+		repondreErreur(w, http.StatusConflict, "la simulation est terminée")
+		return
+	}
+	tableau, ok := execution.simu.InfoBoard().(*infoboard.InfoBoard)
+	if !ok || tableau == nil {
+		repondreErreur(w, http.StatusInternalServerError, "tableau d'information indisponible")
+		return
+	}
+	tableau.SetMode(mode)
+	repondreJSON(w, http.StatusOK, map[string]string{"mode": string(tableau.Mode())})
 }
 
 func lireIntervalleInitial(r *http.Request) (time.Duration, error) {

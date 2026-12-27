@@ -400,3 +400,87 @@ func TestServeurModifieVitesseEnCoursEtRejetteRequetesInvalides(t *testing.T) {
 		t.Fatalf("après fin = %d, attendu 409", reponse.StatusCode)
 	}
 }
+
+func TestServeurModifieModeInfoBoardEnCoursEtRejetteRequetesInvalides(t *testing.T) {
+	serveur := httptest.NewServer(backend.NouveauServeur().Handler())
+	defer serveur.Close()
+
+	reponse, err := serveur.Client().Post(serveur.URL+"/api/simulation/infoboard", "application/json", strings.NewReader(`{"mode":"delayed"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reponse.Body.Close()
+	if reponse.StatusCode != http.StatusNotFound {
+		t.Fatalf("sans simulation = %d, attendu 404", reponse.StatusCode)
+	}
+
+	for _, corps := range []string{
+		`{`,
+		`{}`,
+		`{"mode":null}`,
+		`{"mode":""}`,
+		`{"mode":"inconnu"}`,
+		`{"mode":"delayed","inconnu":1}`,
+		`{"mode":"delayed"}{"mode":"noisy"}`,
+	} {
+		reponse, err := serveur.Client().Post(serveur.URL+"/api/simulation/infoboard", "application/json", strings.NewReader(corps))
+		if err != nil {
+			t.Fatal(err)
+		}
+		reponse.Body.Close()
+		if reponse.StatusCode != http.StatusBadRequest {
+			t.Fatalf("corps %s: statut = %d, attendu 400", corps, reponse.StatusCode)
+		}
+	}
+
+	cfg := configurationHTTP(t)
+	cfg.MaxTicks = 4
+	donnees, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reponse, err = serveur.Client().Post(serveur.URL+"/api/simulation?tickIntervalMs=200", "application/json", bytes.NewReader(donnees))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reponse.Body.Close()
+	if reponse.StatusCode != http.StatusAccepted {
+		t.Fatalf("démarrage = %d, attendu 202", reponse.StatusCode)
+	}
+
+	for _, mode := range []string{"delayed", "noisy", "relayed", "perfect"} {
+		corps, _ := json.Marshal(map[string]string{"mode": mode})
+		reponse, err := serveur.Client().Post(serveur.URL+"/api/simulation/infoboard", "application/json", bytes.NewReader(corps))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var resultat map[string]string
+		if err := json.NewDecoder(reponse.Body).Decode(&resultat); err != nil {
+			reponse.Body.Close()
+			t.Fatal(err)
+		}
+		reponse.Body.Close()
+		if reponse.StatusCode != http.StatusOK || resultat["mode"] != mode {
+			t.Fatalf("modification vers %s: statut=%d, corps=%v", mode, reponse.StatusCode, resultat)
+		}
+	}
+
+	evenements, err := serveur.Client().Get(serveur.URL + "/api/events")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resultats := lireSSE(t, evenements.Body)
+	evenements.Body.Close()
+	if len(resultats) != 5 || resultats[4].Snapshot.Simulation.Status != api.StatusCompleted {
+		t.Fatalf("résultats finaux inattendus: %d", len(resultats))
+	}
+
+	reponse, err = serveur.Client().Post(serveur.URL+"/api/simulation/infoboard", "application/json", strings.NewReader(`{"mode":"delayed"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reponse.Body.Close()
+	if reponse.StatusCode != http.StatusConflict {
+		t.Fatalf("après fin = %d, attendu 409", reponse.StatusCode)
+	}
+}
