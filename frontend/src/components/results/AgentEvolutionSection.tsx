@@ -3,6 +3,7 @@ import type { SimulationResultEntry } from '../../types';
 import {
   buildCarEvolution,
   buildStationEvolution,
+  collectHistoricalCarStats,
   compareNaturalId,
 } from '../../utils/resultsData';
 import {
@@ -33,10 +34,13 @@ export function AgentEvolutionSection({
   onChangeKind,
   onChangeId,
 }: AgentEvolutionSectionProps) {
-  const carIds = useMemo(() => {
-    const list = latest.statistiquesVoitures?.map((c) => c.ID) ?? [];
-    return [...list].sort(compareNaturalId);
-  }, [latest.statistiquesVoitures]);
+  const { carIds, removedCarIds } = useMemo(() => {
+    const { cars, removedCarIds: removed } = collectHistoricalCarStats(entries);
+    return {
+      carIds: cars.map((c) => c.ID),
+      removedCarIds: removed,
+    };
+  }, [entries]);
 
   const stationIds = useMemo(() => {
     const list = latest.statistiquesStations?.map((s) => s.ID) ?? [];
@@ -114,7 +118,9 @@ export function AgentEvolutionSection({
               ) : (
                 availableIds.map((id) => (
                   <option key={id} value={id}>
-                    {id}
+                    {agentKind === 'car' && removedCarIds.has(id)
+                      ? `${id} (Retiré)`
+                      : id}
                   </option>
                 ))
               )}
@@ -133,6 +139,9 @@ export function AgentEvolutionSection({
             <div className="evolution-summary-strip">
               <span>
                 <strong>{carEvolution.id}</strong>
+                {removedCarIds.has(carEvolution.id) && (
+                  <span className="car-removed-tag">Retiré</span>
+                )}
               </span>
               <span>
                 Batterie actuelle :{' '}

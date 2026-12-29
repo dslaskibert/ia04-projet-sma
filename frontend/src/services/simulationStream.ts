@@ -1,12 +1,10 @@
 /**
- * Service de réception SSE (Server-Sent Events) préparé pour l'intégration future
- * avec le backend Go.
+ * Service de réception SSE (Server-Sent Events) pour le flux /api/events
+ * exposé par le backend Go (backend/serveur.go).
  *
- * Point d'attention intégration :
- * La branche feat/backend n'expose pas encore d'endpoints HTTP/SSE définitifs.
- * Ce service ne fige donc aucune URL, aucun nom d'événement personnalisé ni aucun
- * identifiant de session côté serveur : ces paramètres restent injectables et
- * testables jusqu'à la finalisation du contrat réseau (étape 10).
+ * Désérialise et valide chaque message JSON reçu contre le contrat
+ * backend.ResultatBackend, puis transmet les résultats au hook de session
+ * en isolant chaque exécution via son identifiant local (runId).
  */
 
 import type {
@@ -14,6 +12,7 @@ import type {
   CarPosition,
   CarState,
   CarStatus,
+  DisabledEdge,
   ElectricityState,
   PumpState,
   PumpStatus,
@@ -251,6 +250,13 @@ function isValidSimulationEvent(value: unknown): value is SimulationEvent {
   );
 }
 
+function isValidDisabledEdge(value: unknown): value is DisabledEdge {
+  if (!isRecord(value)) {
+    return false;
+  }
+  return isString(value.fromNodeId) && isString(value.toNodeId);
+}
+
 function isValidSimulationState(value: unknown): value is SimulationState {
   if (!isRecord(value)) {
     return false;
@@ -423,6 +429,17 @@ export function validateSimulationSnapshot(
       error: 'Champ « events » manquant ou invalide dans le snapshot.',
     };
   }
+  if (
+    value.disabledEdges !== undefined &&
+    value.disabledEdges !== null &&
+    (!Array.isArray(value.disabledEdges) ||
+      !value.disabledEdges.every(isValidDisabledEdge))
+  ) {
+    return {
+      ok: false,
+      error: 'Champ « disabledEdges » invalide dans le snapshot.',
+    };
+  }
 
   const rawCars = (value.cars ?? []) as CarState[];
   const needsCarNorm = rawCars.some((c) => c.route === null);
@@ -460,6 +477,9 @@ export function validateSimulationSnapshot(
     ...(value.electricity ? { electricity: value.electricity } : {}),
     metrics: value.metrics,
     events: (value.events ?? []) as SimulationEvent[],
+    ...(Array.isArray(value.disabledEdges)
+      ? { disabledEdges: value.disabledEdges }
+      : {}),
   };
 
   return { ok: true, value: snapshot };

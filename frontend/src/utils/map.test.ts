@@ -6,7 +6,10 @@ import {
   computeBaseScale,
   computeMapBounds,
   createFittedCamera,
+  findEdgeHitAtPoint,
   indexMapDefinition,
+  isEdgeDisabled,
+  isSameEdge,
   MAX_ZOOM,
   MIN_ZOOM,
   panCameraByScreenDelta,
@@ -18,7 +21,11 @@ import {
   loadDemoMapDefinition,
   resolveMapDescriptor,
 } from './mapLoader';
-import { computeRoadStrokeMetrics } from './mapRenderer';
+import {
+  computeRoadStrokeMetrics,
+  MAP_COLORS,
+  renderMapCanvas,
+} from './mapRenderer';
 
 describe('Géométrie cartographique et transformations de coordonnées', () => {
   it('calcule correctement les limites spatiales avec coordonnées négatives', () => {
@@ -253,5 +260,159 @@ describe('Fixtures cartographiques réelles et génération de grille', () => {
     expect(largeDesc.attribution?.url).toBe(
       'https://www.openstreetmap.org/copyright',
     );
+  });
+});
+
+describe('Sélection et rendu des routes coupées (Grille et Compiègne)', () => {
+  function createMockCanvasContext() {
+    const strokes: { strokeStyle: string; dash: number[] }[] = [];
+    let currentDash: number[] = [];
+    const ctx = {
+      fillStyle: '',
+      strokeStyle: '',
+      lineWidth: 1,
+      lineCap: 'butt',
+      lineJoin: 'miter',
+      setTransform: () => undefined,
+      fillRect: () => undefined,
+      save: () => undefined,
+      restore: () => undefined,
+      translate: () => undefined,
+      scale: () => undefined,
+      beginPath: () => undefined,
+      moveTo: () => undefined,
+      lineTo: () => undefined,
+      arc: () => undefined,
+      fill: () => undefined,
+      setLineDash: (dash: number[]) => {
+        currentDash = [...dash];
+      },
+      stroke: () => {
+        strokes.push({
+          strokeStyle: String(ctx.strokeStyle),
+          dash: [...currentDash],
+        });
+      },
+    };
+    return {
+      ctx: ctx as unknown as CanvasRenderingContext2D,
+      strokes,
+    };
+  }
+
+  it('reconnaît les arêtes coupées de façon bidirectionnelle et traite leur absence', () => {
+    expect(isSameEdge('node-0', 'node-1', 'node-1', 'node-0')).toBe(true);
+    expect(isSameEdge('node-0', 'node-1', 'node-0', 'node-2')).toBe(false);
+    expect(isEdgeDisabled('node-0', 'node-1', undefined)).toBe(false);
+    expect(isEdgeDisabled('node-0', 'node-1', [])).toBe(false);
+    expect(
+      isEdgeDisabled('node-1', 'node-0', [
+        { fromNodeId: 'node-0', toNodeId: 'node-1' },
+      ]),
+    ).toBe(true);
+  });
+
+  it('détecte et dessine les routes coupées sur Grille et Compiègne, y compris en relecture historique, sans muter MapDefinition', async () => {
+    const gridMap = buildGridMapDefinition(4, 3, 100);
+    const gridSnapshotBefore = JSON.stringify(gridMap);
+    const indexedGrid = indexMapDefinition(gridMap);
+    const viewport = { width: 800, height: 600 };
+    const camera = createFittedCamera(indexedGrid.bounds);
+    const baseScale = computeBaseScale(indexedGrid.bounds, viewport);
+
+    // Clic au milieu d'une arête de la grille
+    const firstEdge = indexedGrid.edges[0];
+    const midScreen = worldToCanvas(
+      {
+        x: (firstEdge.from.x + firstEdge.to.x) / 2,
+        y: (firstEdge.from.y + firstEdge.to.y) / 2,
+      },
+      camera,
+      baseScale,
+      viewport,
+    );
+    const hitGrid = findEdgeHitAtPoint(indexedGrid, camera, viewport, midScreen);
+    expect(hitGrid?.edge.id).toBe(firstEdge.edge.id);
+
+    // Rendu d'un snapshot historique avec route coupée : ligne rouge pointillée tracée
+    const mockDisabled = createMockCanvasContext();
+    renderMapCanvas(mockDisabled.ctx, indexedGrid, camera, viewport, 1, {
+      disabledEdges: [
+        {
+          fromNodeId: firstEdge.edge.toNodeId,
+          toNodeId: firstEdge.edge.fromNodeId,
+        },
+      ],
+    });
+    const disabledStrokes = mockDisabled.strokes.filter(
+      (s) => s.strokeStyle === MAP_COLORS.disabledRoad,
+    );
+    expect(disabledStrokes).toHaveLength(1);
+    expect(disabledStrokes[0].dash).toHaveLength(2);
+    expect(disabledStrokes[0].dash[0]).toBeGreaterThan(0);
+
+    // Rendu d'un autre snapshot historique sans route coupée : aucune ligne rouge pointillée
+    const mockOpen = createMockCanvasContext();
+    renderMapCanvas(mockOpen.ctx, indexedGrid, camera, viewport, 1, {
+      disabledEdges: undefined,
+    });
+    expect(
+      mockOpen.strokes.filter((s) => s.strokeStyle === MAP_COLORS.disabledRoad),
+    ).toHaveLength(0);
+
+    // MapDefinition n'est jamais mutée
+    expect(JSON.stringify(gridMap)).toBe(gridSnapshotBefore);
+
+    // Même vérification sur la carte réelle de Compiègne
+    const compiegneMap = await loadDemoMapDefinition({
+      Type: 'compiegne',
+      DataPath: 'data/compiegne.json',
+    });
+    const indexedCompiegne = indexMapDefinition(compiegneMap);
+    const compiegneEdge = indexedCompiegne.edges[10];
+    const compiegneCam = {
+      centerX: (compiegneEdge.from.x + compiegneEdge.to.x) / 2,
+      centerY: (compiegneEdge.from.y + compiegneEdge.to.y) / 2,
+      zoom: 6,
+    };
+    const compiegneBaseScale = computeBaseScale(indexedCompiegne.bounds, viewport);
+    const compiegneMid = worldToCanvas(
+      {
+        x: (compiegneEdge.from.x + compiegneEdge.to.x) / 2,
+        y: (compiegneEdge.from.y + compiegneEdge.to.y) / 2,
+      },
+      compiegneCam,
+      compiegneBaseScale,
+      viewport,
+    );
+    const hitCompiegne = findEdgeHitAtPoint(
+      indexedCompiegne,
+      compiegneCam,
+      viewport,
+      compiegneMid,
+    );
+    expect(hitCompiegne).not.toBeNull();
+
+    const mockCompiegne = createMockCanvasContext();
+    renderMapCanvas(
+      mockCompiegne.ctx,
+      indexedCompiegne,
+      compiegneCam,
+      viewport,
+      1,
+      {
+        disabledEdges: [
+          {
+            fromNodeId: compiegneEdge.edge.fromNodeId,
+            toNodeId: compiegneEdge.edge.toNodeId,
+          },
+        ],
+      },
+    );
+    expect(
+      mockCompiegne.strokes.filter(
+        (s) => s.strokeStyle === MAP_COLORS.disabledRoad,
+      ),
+    ).toHaveLength(1);
   });
 });

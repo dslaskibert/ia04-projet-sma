@@ -5,6 +5,8 @@ import { GridSection } from '../components/config/GridSection';
 import { InfoBoardSection } from '../components/config/InfoBoardSection';
 import { MapSection } from '../components/config/MapSection';
 import { StationsSection } from '../components/config/StationsSection';
+import { DEFAULT_TICK_INTERVAL_MS } from '../services/simulationApi';
+import type { EngineTickIntervalMs } from '../services/simulationApi';
 import type { Config, GridConfig } from '../types';
 import {
   CONFIG_PRESETS,
@@ -17,24 +19,28 @@ import { validateConfig } from '../utils/validateConfig';
 interface ConfigurationPageProps {
   presetId: PresetId;
   config: Config;
+  initialTickIntervalMs?: EngineTickIntervalMs;
   isStarting?: boolean;
   isBackendRunning?: boolean;
   startError?: string | null;
   onSelectPreset: (presetId: PresetId) => void;
   onResetPreset: () => void;
   onChangeConfig: (nextConfig: Config) => void;
+  onChangeInitialTickIntervalMs?: (tickIntervalMs: EngineTickIntervalMs) => void;
   onLaunchSimulation?: () => void;
 }
 
 export function ConfigurationPage({
   presetId,
   config,
+  initialTickIntervalMs = DEFAULT_TICK_INTERVAL_MS,
   isStarting = false,
   isBackendRunning = false,
   startError = null,
   onSelectPreset,
   onResetPreset,
   onChangeConfig,
+  onChangeInitialTickIntervalMs,
   onLaunchSimulation,
 }: ConfigurationPageProps) {
   const [savedGrid, setSavedGrid] = useState<GridConfig>(() =>
@@ -114,7 +120,9 @@ export function ConfigurationPage({
         <GeneralSection
           config={config}
           errors={errors}
+          initialTickIntervalMs={initialTickIntervalMs}
           onChange={(patch) => onChangeConfig({ ...config, ...patch })}
+          onChangeInitialTickIntervalMs={onChangeInitialTickIntervalMs}
         />
 
         <MapSection

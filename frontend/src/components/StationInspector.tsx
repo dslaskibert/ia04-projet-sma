@@ -18,6 +18,9 @@ import {
 interface StationInspectorProps {
   station: StationState;
   stats?: StatistiquesStation | null;
+  canControl?: boolean;
+  isActionPending?: boolean;
+  onSetStationBreakdown?: (stationId: string, broken: boolean) => void;
   onSelectCar?: (carId: string) => void;
   onClose: () => void;
 }
@@ -25,10 +28,17 @@ interface StationInspectorProps {
 export function StationInspector({
   station,
   stats = null,
+  canControl = false,
+  isActionPending = false,
+  onSetStationBreakdown,
   onSelectCar,
   onClose,
 }: StationInspectorProps) {
   const isOutOfService = station.status === 'out_of_service';
+  const hasWorkingPump = station.pumps.some((pump) => pump.status !== 'broken');
+  const hasBrokenPump = station.pumps.some((pump) => pump.status === 'broken');
+  const canBreak = !isOutOfService || hasWorkingPump;
+  const canRepair = isOutOfService || hasBrokenPump;
   const pumpsCount = stats ? stats.NombreBornes : station.pumps.length;
   const queueLength = stats ? stats.TailleFile : station.queueCarIds.length;
   const servedCars = stats ? stats.NombreVoituresServies : station.servedCars;
@@ -81,6 +91,30 @@ export function StationInspector({
           Fermer
         </button>
       </div>
+
+      {canControl && onSetStationBreakdown && (
+        <div className="inspector-group">
+          <h4>Actions en cours de simulation</h4>
+          <div className="inspector-actions">
+            <button
+              type="button"
+              className="btn-secondary-small btn-danger-small"
+              disabled={isActionPending || !canBreak}
+              onClick={() => onSetStationBreakdown(station.id, true)}
+            >
+              Mettre en panne
+            </button>
+            <button
+              type="button"
+              className="btn-secondary-small"
+              disabled={isActionPending || !canRepair}
+              onClick={() => onSetStationBreakdown(station.id, false)}
+            >
+              Réparer
+            </button>
+          </div>
+        </div>
+      )}
 
       <div className="inspector-group">
         <h4>Informations générales</h4>

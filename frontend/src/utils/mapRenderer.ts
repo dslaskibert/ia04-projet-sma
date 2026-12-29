@@ -4,6 +4,7 @@
  * jusqu'aux réseaux denses (Compiègne grande carte : >11 500 arêtes) en 2 passes.
  */
 
+import type { DisabledEdge } from '../types';
 import { computeBaseScale, worldToCanvas } from './mapGeometry';
 import type { CameraState, IndexedMap, ViewportSize } from './mapGeometry';
 
@@ -11,8 +12,17 @@ export const MAP_COLORS = {
   background: '#e1e7d8',
   roadCasing: '#aeb5a8',
   roadFill: '#faf9f2',
+  disabledRoad: '#b74b43',
+  hoveredRoad: '#37674e',
+  selectedRoad: '#263d34',
   singleNodeDot: '#7c887d',
 } as const;
+
+export interface MapRenderOverlays {
+  disabledEdges?: readonly DisabledEdge[];
+  hoveredEdge?: { fromNodeId: string; toNodeId: string } | null;
+  selectedEdge?: { fromNodeId: string; toNodeId: string } | null;
+}
 
 export interface RoadStrokeMetrics {
   /** Largeur de la chaussée intérieure en pixels écran. */
@@ -69,6 +79,7 @@ export function renderMapCanvas(
   camera: CameraState,
   viewport: ViewportSize,
   dpr: number = 1,
+  overlays?: MapRenderOverlays,
 ): void {
   const safeDpr = Number.isFinite(dpr) && dpr > 0 ? dpr : 1;
 
@@ -138,6 +149,60 @@ export function renderMapCanvas(
       ctx.strokeStyle = color;
       ctx.lineWidth = widthPx / scale;
       ctx.stroke();
+    }
+  }
+
+  // Surcouches dynamiques des voies (arêtes coupées issues du snapshot, survol et sélection)
+  const drawEdgeSegment = (
+    fromNodeId: string,
+    toNodeId: string,
+    color: string,
+    widthPx: number,
+    dashPx?: [number, number],
+  ) => {
+    const from = indexedMap.nodeById.get(fromNodeId);
+    const to = indexedMap.nodeById.get(toNodeId);
+    if (!from || !to) {
+      return;
+    }
+    ctx.beginPath();
+    ctx.moveTo(from.x, from.y);
+    ctx.lineTo(to.x, to.y);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = widthPx / scale;
+    ctx.setLineDash(dashPx ? [dashPx[0] / scale, dashPx[1] / scale] : []);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  };
+
+  if (overlays?.hoveredEdge) {
+    drawEdgeSegment(
+      overlays.hoveredEdge.fromNodeId,
+      overlays.hoveredEdge.toNodeId,
+      MAP_COLORS.hoveredRoad,
+      casingWidthPx + 2,
+    );
+  }
+
+  if (overlays?.selectedEdge) {
+    drawEdgeSegment(
+      overlays.selectedEdge.fromNodeId,
+      overlays.selectedEdge.toNodeId,
+      MAP_COLORS.selectedRoad,
+      casingWidthPx + 3,
+    );
+  }
+
+  if (overlays?.disabledEdges && overlays.disabledEdges.length > 0) {
+    const disabledWidthPx = Math.max(innerWidthPx, 3.5);
+    for (const edge of overlays.disabledEdges) {
+      drawEdgeSegment(
+        edge.fromNodeId,
+        edge.toNodeId,
+        MAP_COLORS.disabledRoad,
+        disabledWidthPx,
+        [8, 5],
+      );
     }
   }
 

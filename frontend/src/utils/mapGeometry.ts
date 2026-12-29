@@ -3,7 +3,7 @@
  * entre coordonnées du monde (en mètres, axe Y vers le nord) et coordonnées Canvas.
  */
 
-import type { MapDefinition, MapEdge, MapNode } from '../types';
+import type { DisabledEdge, MapDefinition, MapEdge, MapNode } from '../types';
 
 export interface WorldPoint {
   x: number;
@@ -263,4 +263,121 @@ export function panCameraByScreenDelta(
     centerY: camera.centerY + deltaY / scale,
     zoom: camera.zoom,
   };
+}
+
+/**
+ * Compare deux arêtes de manière bidirectionnelle (indépendamment de l'ordre des nœuds).
+ */
+export function isSameEdge(
+  fromA: string,
+  toA: string,
+  fromB: string,
+  toB: string,
+): boolean {
+  return (
+    (fromA === fromB && toA === toB) || (fromA === toB && toA === fromB)
+  );
+}
+
+/**
+ * Indique si une arête figure dans la liste disabledEdges du snapshot courant.
+ */
+export function isEdgeDisabled(
+  fromNodeId: string,
+  toNodeId: string,
+  disabledEdges?: readonly DisabledEdge[] | null,
+): boolean {
+  if (!disabledEdges || disabledEdges.length === 0) {
+    return false;
+  }
+  return disabledEdges.some((edge) =>
+    isSameEdge(edge.fromNodeId, edge.toNodeId, fromNodeId, toNodeId),
+  );
+}
+
+function pointToSegmentDistanceSq(
+  px: number,
+  py: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+): number {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq === 0) {
+    const ox = px - ax;
+    const oy = py - ay;
+    return ox * ox + oy * oy;
+  }
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lenSq));
+  const projX = ax + t * dx;
+  const projY = ay + t * dy;
+  const ox = px - projX;
+  const oy = py - projY;
+  return ox * ox + oy * oy;
+}
+
+/**
+ * Recherche l'arête routière la plus proche d'un point écran dans un rayon maximal.
+ * Filtre par boîte englobante en coordonnées monde pour rester rapide sur les grandes cartes.
+ */
+export function findEdgeHitAtPoint(
+  indexedMap: IndexedMap,
+  camera: CameraState,
+  viewport: ViewportSize,
+  screenPoint: ScreenPoint,
+  maxDistancePx: number = 8,
+): IndexedEdge | null {
+  if (
+    !indexedMap.bounds ||
+    indexedMap.edges.length === 0 ||
+    viewport.width <= 0 ||
+    viewport.height <= 0
+  ) {
+    return null;
+  }
+
+  const baseScale = computeBaseScale(indexedMap.bounds, viewport);
+  const scale = baseScale * camera.zoom;
+  if (scale <= 0 || !Number.isFinite(scale)) {
+    return null;
+  }
+
+  const worldPoint = canvasToWorld(screenPoint, camera, baseScale, viewport);
+  const maxDistWorld = maxDistancePx / scale;
+  const maxDistWorldSq = maxDistWorld * maxDistWorld;
+
+  let bestEdge: IndexedEdge | null = null;
+  let bestDistSq = maxDistWorldSq;
+
+  for (const indexedEdge of indexedMap.edges) {
+    const { from, to } = indexedEdge;
+    const minX = (from.x < to.x ? from.x : to.x) - maxDistWorld;
+    const maxX = (from.x > to.x ? from.x : to.x) + maxDistWorld;
+    if (worldPoint.x < minX || worldPoint.x > maxX) {
+      continue;
+    }
+    const minY = (from.y < to.y ? from.y : to.y) - maxDistWorld;
+    const maxY = (from.y > to.y ? from.y : to.y) + maxDistWorld;
+    if (worldPoint.y < minY || worldPoint.y > maxY) {
+      continue;
+    }
+
+    const distSq = pointToSegmentDistanceSq(
+      worldPoint.x,
+      worldPoint.y,
+      from.x,
+      from.y,
+      to.x,
+      to.y,
+    );
+    if (distSq <= bestDistSq) {
+      bestDistSq = distSq;
+      bestEdge = indexedEdge;
+    }
+  }
+
+  return bestEdge;
 }

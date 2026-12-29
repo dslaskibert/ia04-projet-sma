@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   minimalConfig,
   minimalMapDefinition,
+  minimalResultatBackend,
 } from '../mocks/contracts.fixture';
 import {
   BackendApiError,
@@ -9,8 +10,15 @@ import {
   fetchSimulationMap,
   getBackendBaseUrl,
   getSimulationEventsUrl,
+  removeSimulationCar,
+  setStationBreakdown,
+  spawnSimulationCar,
   startSimulation,
+  toggleSimulationEdge,
+  updateInfoBoardMode,
+  updateSimulationSpeed,
 } from './simulationApi';
+import { parseResultatBackendMessage } from './simulationStream';
 
 describe('Client HTTP du backend Go (simulationApi)', () => {
   it('construit les URLs centralisées à partir de localhost:8080 par défaut ou d’une surcharge', () => {
@@ -149,5 +157,344 @@ describe('Client HTTP du backend Go (simulationApi)', () => {
         fetchImpl: fetchInvalid as unknown as typeof fetch,
       }),
     ).rejects.toThrow('Format de carte invalide');
+  });
+
+  it('transmet tickIntervalMs en paramètre de requête sur POST /api/simulation et rejette les valeurs hors [0, 1000]', async () => {
+    const fetchMock = vi.fn(async () =>
+      new Response(JSON.stringify({ status: 'started' }), {
+        status: 202,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+
+    await startSimulation(minimalConfig, {
+      baseUrl: 'http://localhost:8080',
+      tickIntervalMs: 0,
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+    await startSimulation(minimalConfig, {
+      baseUrl: 'http://localhost:8080',
+      tickIntervalMs: 1000,
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect((fetchMock.mock.calls[0] as unknown as [string])[0]).toBe(
+      'http://localhost:8080/api/simulation?tickIntervalMs=0',
+    );
+    expect((fetchMock.mock.calls[1] as unknown as [string])[0]).toBe(
+      'http://localhost:8080/api/simulation?tickIntervalMs=1000',
+    );
+
+    for (const invalid of [-1, 1001, 12.5]) {
+      await expect(
+        startSimulation(minimalConfig, {
+          tickIntervalMs: invalid,
+          fetchImpl: fetchMock as unknown as typeof fetch,
+        }),
+      ).rejects.toBeInstanceOf(BackendApiError);
+    }
+  });
+
+  it('envoie POST /api/simulation/speed et propage les erreurs HTTP', async () => {
+    const fetchOk = vi.fn(async () =>
+      new Response(JSON.stringify({ tickIntervalMs: 0 }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+
+    const res = await updateSimulationSpeed(0, {
+      baseUrl: 'http://localhost:8080',
+      fetchImpl: fetchOk as unknown as typeof fetch,
+    });
+    expect(res).toEqual({ tickIntervalMs: 0 });
+    const [url, init] = fetchOk.mock.calls[0] as unknown as [
+      string,
+      RequestInit,
+    ];
+    expect(url).toBe('http://localhost:8080/api/simulation/speed');
+    expect(init.method).toBe('POST');
+    expect(init.headers).toEqual({ 'Content-Type': 'application/json' });
+    expect(JSON.parse(String(init.body))).toEqual({ tickIntervalMs: 0 });
+
+    await expect(
+      updateSimulationSpeed(1001, {
+        fetchImpl: fetchOk as unknown as typeof fetch,
+      }),
+    ).rejects.toBeInstanceOf(BackendApiError);
+
+    const fetch409 = vi.fn(async () =>
+      new Response(JSON.stringify({ error: 'la simulation est terminée' }), {
+        status: 409,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    await expect(
+      updateSimulationSpeed(250, {
+        fetchImpl: fetch409 as unknown as typeof fetch,
+      }),
+    ).rejects.toMatchObject({
+      status: 409,
+      message: 'la simulation est terminée',
+    });
+  });
+
+  it('envoie POST /api/simulation/infoboard pour les 4 modes valides', async () => {
+    for (const mode of ['perfect', 'delayed', 'noisy', 'relayed'] as const) {
+      const fetchOk = vi.fn(async () =>
+        new Response(JSON.stringify({ mode }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+      const res = await updateInfoBoardMode(mode, {
+        baseUrl: 'http://localhost:8080',
+        fetchImpl: fetchOk as unknown as typeof fetch,
+      });
+      expect(res).toEqual({ mode });
+      const [url, init] = fetchOk.mock.calls[0] as unknown as [
+        string,
+        RequestInit,
+      ];
+      expect(url).toBe('http://localhost:8080/api/simulation/infoboard');
+      expect(init.method).toBe('POST');
+      expect(JSON.parse(String(init.body))).toEqual({ mode });
+    }
+  });
+
+  it('envoie POST /api/simulation/cars et DELETE /api/simulation/cars/{id} (202 queued)', async () => {
+    const fetchQueued = vi.fn(async () =>
+      new Response(JSON.stringify({ status: 'queued' }), {
+        status: 202,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+
+    const spawnRes = await spawnSimulationCar({
+      baseUrl: 'http://localhost:8080',
+      fetchImpl: fetchQueued as unknown as typeof fetch,
+    });
+    expect(spawnRes).toEqual({ status: 'queued' });
+    const [spawnUrl, spawnInit] = fetchQueued.mock.calls[0] as unknown as [
+      string,
+      RequestInit,
+    ];
+    expect(spawnUrl).toBe('http://localhost:8080/api/simulation/cars');
+    expect(spawnInit.method).toBe('POST');
+    expect(spawnInit.body).toBeUndefined();
+
+    const removeRes = await removeSimulationCar('car-2', {
+      baseUrl: 'http://localhost:8080',
+      fetchImpl: fetchQueued as unknown as typeof fetch,
+    });
+    expect(removeRes).toEqual({ status: 'queued' });
+    const [removeUrl, removeInit] = fetchQueued.mock.calls[1] as unknown as [
+      string,
+      RequestInit,
+    ];
+    expect(removeUrl).toBe('http://localhost:8080/api/simulation/cars/car-2');
+    expect(removeInit.method).toBe('DELETE');
+
+    const fetch409 = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          error: 'impossible de supprimer une voiture en attente ou en charge',
+        }),
+        {
+          status: 409,
+          headers: { 'Content-Type': 'application/json' },
+        },
+      ),
+    );
+    await expect(
+      removeSimulationCar('car-2', {
+        fetchImpl: fetch409 as unknown as typeof fetch,
+      }),
+    ).rejects.toMatchObject({
+      status: 409,
+      message: 'impossible de supprimer une voiture en attente ou en charge',
+    });
+  });
+
+  it('envoie POST /api/simulation/stations/{id}/breakdown et POST /api/simulation/edges (202 queued)', async () => {
+    const fetchQueued = vi.fn(async () =>
+      new Response(JSON.stringify({ status: 'queued' }), {
+        status: 202,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+
+    const breakRes = await setStationBreakdown('station-1', true, {
+      baseUrl: 'http://localhost:8080',
+      fetchImpl: fetchQueued as unknown as typeof fetch,
+    });
+    expect(breakRes).toEqual({ status: 'queued' });
+    const [stUrl, stInit] = fetchQueued.mock.calls[0] as unknown as [
+      string,
+      RequestInit,
+    ];
+    expect(stUrl).toBe(
+      'http://localhost:8080/api/simulation/stations/station-1/breakdown',
+    );
+    expect(stInit.method).toBe('POST');
+    expect(JSON.parse(String(stInit.body))).toEqual({ broken: true });
+
+    await setStationBreakdown('station-1', false, {
+      baseUrl: 'http://localhost:8080',
+      fetchImpl: fetchQueued as unknown as typeof fetch,
+    });
+    expect(
+      JSON.parse(
+        String((fetchQueued.mock.calls[1] as unknown as [string, RequestInit])[1].body),
+      ),
+    ).toEqual({ broken: false });
+
+    const edgeRes = await toggleSimulationEdge('node-0', 'node-1', true, {
+      baseUrl: 'http://localhost:8080',
+      fetchImpl: fetchQueued as unknown as typeof fetch,
+    });
+    expect(edgeRes).toEqual({ status: 'queued' });
+    const [edgeUrl, edgeInit] = fetchQueued.mock.calls[2] as unknown as [
+      string,
+      RequestInit,
+    ];
+    expect(edgeUrl).toBe('http://localhost:8080/api/simulation/edges');
+    expect(edgeInit.method).toBe('POST');
+    expect(JSON.parse(String(edgeInit.body))).toEqual({
+      fromNodeId: 'node-0',
+      toNodeId: 'node-1',
+      disabled: true,
+    });
+
+    const fetch404 = vi.fn(async () =>
+      new Response(JSON.stringify({ error: 'arête introuvable' }), {
+        status: 404,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    await expect(
+      toggleSimulationEdge('node-0', 'node-99', false, {
+        fetchImpl: fetch404 as unknown as typeof fetch,
+      }),
+    ).rejects.toMatchObject({
+      status: 404,
+      message: 'arête introuvable',
+    });
+  });
+
+  it('préserve disabledEdges dans le flux SSE quand présent et tolère son absence', () => {
+    const withoutDisabled = parseResultatBackendMessage(
+      JSON.stringify(minimalResultatBackend),
+    );
+    expect(withoutDisabled.ok).toBe(true);
+    if (withoutDisabled.ok) {
+      expect(withoutDisabled.value.Snapshot.disabledEdges).toBeUndefined();
+    }
+
+    const withDisabled = parseResultatBackendMessage(
+      JSON.stringify({
+        ...minimalResultatBackend,
+        Snapshot: {
+          ...minimalResultatBackend.Snapshot,
+          disabledEdges: [{ fromNodeId: 'node-0', toNodeId: 'node-1' }],
+        },
+      }),
+    );
+    expect(withDisabled.ok).toBe(true);
+    if (withDisabled.ok) {
+      expect(withDisabled.value.Snapshot.disabledEdges).toEqual([
+        { fromNodeId: 'node-0', toNodeId: 'node-1' },
+      ]);
+    }
+
+    const invalidDisabled = parseResultatBackendMessage(
+      JSON.stringify({
+        ...minimalResultatBackend,
+        Snapshot: {
+          ...minimalResultatBackend.Snapshot,
+          disabledEdges: [{ fromNodeId: 123 }],
+        },
+      }),
+    );
+    expect(invalidDisabled.ok).toBe(false);
+  });
+
+  it('rejette les réponses HTTP ou JSON invalides sans fabriquer de valeur de repli', async () => {
+    const fetch200Queued = vi.fn(async () =>
+      new Response(JSON.stringify({ status: 'queued' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    await expect(
+      spawnSimulationCar({ fetchImpl: fetch200Queued as unknown as typeof fetch }),
+    ).rejects.toBeInstanceOf(BackendApiError);
+
+    const fetchBadQueuedJson = vi.fn(async () =>
+      new Response('non-json', { status: 202 }),
+    );
+    await expect(
+      spawnSimulationCar({
+        fetchImpl: fetchBadQueuedJson as unknown as typeof fetch,
+      }),
+    ).rejects.toBeInstanceOf(BackendApiError);
+
+    const fetchWrongQueuedStatus = vi.fn(async () =>
+      new Response(JSON.stringify({ status: 'started' }), {
+        status: 202,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    await expect(
+      spawnSimulationCar({
+        fetchImpl: fetchWrongQueuedStatus as unknown as typeof fetch,
+      }),
+    ).rejects.toBeInstanceOf(BackendApiError);
+
+    const fetchBadSpeed = vi.fn(async () =>
+      new Response(JSON.stringify({}), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    await expect(
+      updateSimulationSpeed(250, {
+        fetchImpl: fetchBadSpeed as unknown as typeof fetch,
+      }),
+    ).rejects.toBeInstanceOf(BackendApiError);
+
+    const fetchSpeed202 = vi.fn(async () =>
+      new Response(JSON.stringify({ tickIntervalMs: 250 }), {
+        status: 202,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    await expect(
+      updateSimulationSpeed(250, {
+        fetchImpl: fetchSpeed202 as unknown as typeof fetch,
+      }),
+    ).rejects.toBeInstanceOf(BackendApiError);
+
+    const fetchBadMode = vi.fn(async () =>
+      new Response(JSON.stringify({ mode: 'inconnu' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    await expect(
+      updateInfoBoardMode('delayed', {
+        fetchImpl: fetchBadMode as unknown as typeof fetch,
+      }),
+    ).rejects.toBeInstanceOf(BackendApiError);
+
+    const fetchModeBadJson = vi.fn(async () =>
+      new Response('{', { status: 200 }),
+    );
+    await expect(
+      updateInfoBoardMode('delayed', {
+        fetchImpl: fetchModeBadJson as unknown as typeof fetch,
+      }),
+    ).rejects.toBeInstanceOf(BackendApiError);
   });
 });

@@ -85,3 +85,20 @@ func DistancesParcourues(snapshot api.SimulationSnapshot) (float64, float64) {
 	}
 	return total, total / float64(len(snapshot.Cars))
 }
+
+func cumulsVoitures(voitures map[string]StatistiquesVoiture) (int, int, float64, float64, int) {
+	var tempsAttente, tempsCharge, immobilisees int
+	var distanceTotale float64
+	for _, voiture := range voitures {
+		tempsAttente += voiture.TempsAttente
+		tempsCharge += voiture.TempsCharge
+		distanceTotale += voiture.DistanceParcourue
+		if voiture.NombrePannesBatterie > 0 {
+			immobilisees++
+		}
+	}
+	if len(voitures) == 0 {
+		return tempsAttente, tempsCharge, distanceTotale, 0, immobilisees
+	}
+	return tempsAttente, tempsCharge, distanceTotale, distanceTotale / float64(len(voitures)), immobilisees
+}

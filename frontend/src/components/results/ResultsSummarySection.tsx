@@ -63,7 +63,9 @@ export function ResultsSummarySection({
           </strong>
         </div>
         <div className="results-kpi-card">
-          <span className="results-kpi-label">Véhicules / Stations</span>
+          <span className="results-kpi-label">
+            Véhicules (dernier tick) / Stations
+          </span>
           <strong className="results-kpi-value">
             {stats
               ? `${formatIntegerFr(stats.NombreVoitures)} / ${formatIntegerFr(stats.NombreStations)}`
@@ -71,7 +73,9 @@ export function ResultsSummarySection({
           </strong>
         </div>
         <div className="results-kpi-card">
-          <span className="results-kpi-label">Véhicules arrivés</span>
+          <span className="results-kpi-label">
+            Véhicules arrivés (dernier tick)
+          </span>
           <strong className="results-kpi-value">
             {stats ? formatIntegerFr(stats.VoituresArrivees) : EMPTY_DASH}
           </strong>

@@ -17,6 +17,7 @@ func ConsommerSnapshots(snapshots <-chan api.SimulationSnapshot, resultats chan<
 	var precedent ResultatBackend
 	resultatPrecedentExiste := false
 	debutsAttente := make(map[string]int)
+	derniereStatistiqueVoiture := make(map[string]StatistiquesVoiture)
 	sommesBatteries := make(map[string]float64)
 	nombresMesuresBatteries := make(map[string]int)
 	sommesOccupationStations := make(map[string]float64)
@@ -48,16 +49,20 @@ func ConsommerSnapshots(snapshots <-chan api.SimulationSnapshot, resultats chan<
 				stationsPrecedentes = precedent.StatistiquesStations
 			}
 
-			distanceTotale, distanceMoyenne := DistancesParcourues(snapshot)
+			statistiquesVoitures = CalculerStatistiquesVoitures(snapshot, voituresPrecedentes, sommesBatteries, nombresMesuresBatteries)
+			for _, statistique := range statistiquesVoitures {
+				derniereStatistiqueVoiture[statistique.ID] = statistique
+			}
+			tempsTotalAttente, tempsTotalCharge, distanceTotale, distanceMoyenne, totalImmobilisees := cumulsVoitures(derniereStatistiqueVoiture)
 			statistiquesCumulees = StatistiquesCumulees{
 				NombreTicksExecutes:             NombreTicksExecutes(snapshot),
 				DureeSimulee:                    DureeSimulee(snapshot),
-				TempsTotalAttente:               TempsTotalAttente(snapshot),
+				TempsTotalAttente:               tempsTotalAttente,
 				TempsMoyenAttente:               TempsMoyenAttente(snapshot),
 				TempsMaximalAttente:             TempsMaximalAttente(snapshot, debutsAttente, precedentes.TempsMaximalAttente),
-				TempsTotalCharge:                TempsTotalCharge(snapshot),
+				TempsTotalCharge:                tempsTotalCharge,
 				TauxOccupationMaximal:           precedentes.TauxOccupationMaximal,
-				NombreTotalVoituresImmobilisees: immobilisees,
+				NombreTotalVoituresImmobilisees: totalImmobilisees,
 				DistanceTotaleParcourue:         distanceTotale,
 				DistanceMoyenneParcourue:        distanceMoyenne,
 			}
@@ -69,7 +74,6 @@ func ConsommerSnapshots(snapshots <-chan api.SimulationSnapshot, resultats chan<
 			if tauxOccupation > statistiquesCumulees.TauxOccupationMaximal {
 				statistiquesCumulees.TauxOccupationMaximal = tauxOccupation
 			}
-			statistiquesVoitures = CalculerStatistiquesVoitures(snapshot, voituresPrecedentes, sommesBatteries, nombresMesuresBatteries)
 			statistiquesStations = CalculerStatistiquesStationsIndividuelles(snapshot, stationsPrecedentes, sommesOccupationStations, sommesFilesStations, nombresMesuresStations, saturationsPrecedentes)
 		}
 

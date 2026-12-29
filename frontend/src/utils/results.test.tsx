@@ -15,6 +15,7 @@ import {
   buildSimulationTimeSeries,
   buildStationComparisonCharts,
   buildStationEvolution,
+  collectHistoricalCarStats,
   compareNaturalId,
   filterAndSortCarStats,
   normalizeOrderedHistory,
@@ -278,10 +279,24 @@ describe('Rendu de la page Résultats, états provisoire/final, sans données et
         map: { version: 'v1', nodes: [], edges: [] },
         mapTitle: 'Compiègne — Centre-ville',
         scenarioLabel: 'Compiègne — Centre-ville',
+        infoBoardConfig: {
+          Mode: 'perfect',
+          DelayTicks: 0,
+          NoiseQueueStd: 0,
+          NoisePriceStd: 0,
+          RelayRefreshTicks: 0,
+        },
       },
       isStarting: false,
       isBackendRunning: false,
       startError: null,
+      engineTickIntervalMs: 250,
+      isUpdatingSpeed: false,
+      infoBoardMode: 'perfect',
+      isUpdatingInfoBoard: false,
+      isSpawningCar: false,
+      isMutatingSelection: false,
+      controlError: null,
       streamStatus: 'closed',
       streamError: null,
       streamClosedUnexpectedly: false,
@@ -317,6 +332,12 @@ describe('Rendu de la page Résultats, états provisoire/final, sans données et
       stepHistoryNext: () => undefined,
       followLatest: () => undefined,
       launchSimulation: async () => true,
+      changeEngineSpeed: async () => true,
+      changeInfoBoardMode: async () => true,
+      addCar: async () => true,
+      removeCar: async () => true,
+      changeStationBreakdown: async () => true,
+      toggleEdge: async () => true,
       reconnectStream: () => undefined,
       clearStartError: () => undefined,
       connectBackendStream: () => undefined,
@@ -359,5 +380,99 @@ describe('Rendu de la page Résultats, états provisoire/final, sans données et
     );
     expect(carTableHtml).toContain('80 / 80 véhicules');
     expect(carTableHtml).toContain('car-42');
+  });
+
+  it('inclut les véhicules retirés et ajoutés dans les résultats finaux avec marqueur Retiré et sans valeurs inventées', () => {
+    const car1: StatistiquesVoiture = {
+      ...minimalResultatBackend.StatistiquesVoitures[0],
+      ID: 'car-1',
+      DistanceParcourue: 5,
+    };
+    const car2Tick1: StatistiquesVoiture = {
+      ...minimalResultatBackend.StatistiquesVoitures[1],
+      ID: 'car-2',
+      DistanceParcourue: 2,
+      BatterieActuelle: 30,
+    };
+    const car2Tick2: StatistiquesVoiture = {
+      ...car2Tick1,
+      DistanceParcourue: 4.5,
+      BatterieActuelle: 27,
+    };
+    const car4Tick2: StatistiquesVoiture = {
+      ...minimalResultatBackend.StatistiquesVoitures[2],
+      ID: 'car-4',
+      DistanceParcourue: 1,
+      BatterieActuelle: 50,
+    };
+    const car4Tick3: StatistiquesVoiture = {
+      ...car4Tick2,
+      DistanceParcourue: 3,
+      BatterieActuelle: 46,
+    };
+
+    const makeDynamicEntry = (
+      tick: number,
+      status: 'running' | 'completed',
+      cars: StatistiquesVoiture[],
+    ): SimulationResultEntry =>
+      entryFromBackendResult({
+        ...minimalResultatBackend,
+        Snapshot: {
+          ...minimalSnapshot,
+          simulation: { ...minimalSnapshot.simulation, tick, status },
+        },
+        StatistiquesVoitures: cars,
+      });
+
+    // Tick 1 : car-1, car-2
+    // Tick 2 : car-1, car-2, car-4 (ajouté)
+    // Tick 3 (running + completed) : car-1, car-4 (car-2 retiré)
+    const entries = [
+      makeDynamicEntry(1, 'running', [car1, car2Tick1]),
+      makeDynamicEntry(2, 'running', [car1, car2Tick2, car4Tick2]),
+      makeDynamicEntry(3, 'running', [{ ...car1, DistanceParcourue: 8 }, car4Tick3]),
+      makeDynamicEntry(3, 'completed', [{ ...car1, DistanceParcourue: 8 }, car4Tick3]),
+    ];
+
+    const { cars, removedCarIds } = collectHistoricalCarStats(entries);
+    expect(cars.map((c) => c.ID)).toEqual(['car-1', 'car-2', 'car-4']);
+    expect(cars.find((c) => c.ID === 'car-2')?.DistanceParcourue).toBe(4.5);
+    expect(removedCarIds.has('car-2')).toBe(true);
+    expect(removedCarIds.has('car-1')).toBe(false);
+    expect(removedCarIds.has('car-4')).toBe(false);
+
+    // Pas de valeurs inventées après suppression (car-2 au tick 3 = null) ni avant ajout (car-4 au tick 1 = null)
+    const car2Evo = buildCarEvolution(entries, 'car-2');
+    expect(car2Evo.ticks).toEqual([1, 2, 3]);
+    expect(car2Evo.distance[0].points.map((p) => p.value)).toEqual([2, 4.5, null]);
+    expect(car2Evo.latest?.DistanceParcourue).toBe(4.5);
+
+    const car4Evo = buildCarEvolution(entries, 'car-4');
+    expect(car4Evo.distance[0].points.map((p) => p.value)).toEqual([null, 1, 3]);
+
+    // Table de comparaison : inclut car-2 avec le marqueur "Retiré"
+    const tableHtml = renderToStaticMarkup(
+      <VehicleComparisonSection cars={cars} removedCarIds={removedCarIds} />,
+    );
+    expect(tableHtml).toContain('3 / 3 véhicules');
+    expect(tableHtml).toContain('car-2');
+    expect(tableHtml).toContain('4,50 km');
+    expect(tableHtml).toContain('Retiré');
+
+    // Évolution individuelle : permet de sélectionner car-2 avec le marqueur "Retiré"
+    const evoHtml = renderToStaticMarkup(
+      <AgentEvolutionSection
+        entries={entries}
+        latest={entries[3]}
+        agentKind="car"
+        selectedId="car-2"
+        onChangeKind={() => undefined}
+        onChangeId={() => undefined}
+      />,
+    );
+    expect(evoHtml).toContain('Véhicule (3)');
+    expect(evoHtml).toContain('car-2 (Retiré)');
+    expect(evoHtml).toContain('Batterie — car-2');
   });
 });

@@ -8,9 +8,20 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  DEFAULT_TICK_INTERVAL_MS,
   fetchSimulationMap,
   getSimulationEventsUrl,
+  removeSimulationCar,
+  setStationBreakdown,
+  spawnSimulationCar,
   startSimulation,
+  toggleSimulationEdge,
+  updateInfoBoardMode,
+  updateSimulationSpeed,
+} from '../services/simulationApi';
+import type {
+  ActiveInfoBoardMode,
+  EngineTickIntervalMs,
 } from '../services/simulationApi';
 import { createSimulationStreamManager } from '../services/simulationStream';
 import type {
@@ -20,6 +31,7 @@ import type {
 } from '../services/simulationStream';
 import type {
   Config,
+  InfoBoardConfig,
   MapDefinition,
   ResultatBackend,
   SimulationDataSource,
@@ -65,6 +77,7 @@ export interface ActiveSimulationRun {
   mapTitle: string;
   mapAttribution?: MapAttribution;
   scenarioLabel: string;
+  infoBoardConfig: InfoBoardConfig;
 }
 
 interface BackendSessionState {
@@ -74,6 +87,13 @@ interface BackendSessionState {
   streamError: string | null;
   streamClosedUnexpectedly: boolean;
   isBackendRunning: boolean;
+  engineTickIntervalMs: EngineTickIntervalMs;
+  isUpdatingSpeed: boolean;
+  infoBoardMode: ActiveInfoBoardMode;
+  isUpdatingInfoBoard: boolean;
+  isSpawningCar: boolean;
+  isMutatingSelection: boolean;
+  controlError: string | null;
   invalidMessageCount: number;
   lastInvalidMessageError: string | null;
 }
@@ -92,6 +112,13 @@ export interface SimulationResultsController {
   isStarting: boolean;
   isBackendRunning: boolean;
   startError: string | null;
+  engineTickIntervalMs: EngineTickIntervalMs;
+  isUpdatingSpeed: boolean;
+  infoBoardMode: ActiveInfoBoardMode;
+  isUpdatingInfoBoard: boolean;
+  isSpawningCar: boolean;
+  isMutatingSelection: boolean;
+  controlError: string | null;
   streamStatus: StreamConnectionStatus;
   streamError: string | null;
   streamClosedUnexpectedly: boolean;
@@ -136,7 +163,24 @@ export interface SimulationResultsController {
   followLatest: () => void;
 
   /** Cycle HTTP/SSE complet avec le backend Go. */
-  launchSimulation: (config: Config, presetId: PresetId) => Promise<boolean>;
+  launchSimulation: (
+    config: Config,
+    presetId: PresetId,
+    tickIntervalMs?: EngineTickIntervalMs,
+  ) => Promise<boolean>;
+  changeEngineSpeed: (tickIntervalMs: EngineTickIntervalMs) => Promise<boolean>;
+  changeInfoBoardMode: (mode: ActiveInfoBoardMode) => Promise<boolean>;
+  addCar: () => Promise<boolean>;
+  removeCar: (carId: string) => Promise<boolean>;
+  changeStationBreakdown: (
+    stationId: string,
+    broken: boolean,
+  ) => Promise<boolean>;
+  toggleEdge: (
+    fromNodeId: string,
+    toNodeId: string,
+    disabled: boolean,
+  ) => Promise<boolean>;
   reconnectStream: () => void;
   clearStartError: () => void;
   connectBackendStream: (options: ConnectBackendStreamOptions) => void;
@@ -168,18 +212,33 @@ export function useSimulationResults(
     streamError: null,
     streamClosedUnexpectedly: false,
     isBackendRunning: false,
+    engineTickIntervalMs: DEFAULT_TICK_INTERVAL_MS,
+    isUpdatingSpeed: false,
+    infoBoardMode: 'perfect',
+    isUpdatingInfoBoard: false,
+    isSpawningCar: false,
+    isMutatingSelection: false,
+    controlError: null,
     invalidMessageCount: 0,
     lastInvalidMessageError: null,
   }));
 
   const isStartingRef = useRef(false);
   const isBackendRunningRef = useRef(false);
+  const isCompletedRef = useRef(false);
+  const isUpdatingSpeedRef = useRef(false);
+  const isUpdatingInfoBoardRef = useRef(false);
+  const isSpawningCarRef = useRef(false);
+  const isMutatingSelectionRef = useRef(false);
+  const activeRunIdRef = useRef('idle-0');
   const runCounterRef = useRef(0);
   const streamManagerRef = useRef<SimulationStreamManager | null>(null);
 
   useEffect(() => {
     isBackendRunningRef.current = session.isBackendRunning;
-  }, [session.isBackendRunning]);
+    isCompletedRef.current = session.history.isCompleted;
+    activeRunIdRef.current = session.history.runId;
+  }, [session.isBackendRunning, session.history.isCompleted, session.history.runId]);
 
   // Fermeture propre de l'EventSource au démontage
   useEffect(() => {
@@ -264,12 +323,21 @@ export function useSimulationResults(
             const completed = nextHistory.isCompleted;
             if (completed) {
               isBackendRunningRef.current = false;
+              isCompletedRef.current = true;
+              isUpdatingSpeedRef.current = false;
+              isUpdatingInfoBoardRef.current = false;
+              isSpawningCarRef.current = false;
+              isMutatingSelectionRef.current = false;
             }
             return {
               ...prev,
               streamError: null,
               streamClosedUnexpectedly: false,
               isBackendRunning: completed ? false : prev.isBackendRunning,
+              isUpdatingSpeed: completed ? false : prev.isUpdatingSpeed,
+              isUpdatingInfoBoard: completed ? false : prev.isUpdatingInfoBoard,
+              isSpawningCar: completed ? false : prev.isSpawningCar,
+              isMutatingSelection: completed ? false : prev.isMutatingSelection,
               history: nextHistory,
             };
           });
@@ -314,7 +382,11 @@ export function useSimulationResults(
   );
 
   const launchSimulation = useCallback(
-    async (targetConfig: Config, targetPresetId: PresetId): Promise<boolean> => {
+    async (
+      targetConfig: Config,
+      targetPresetId: PresetId,
+      tickIntervalMs: EngineTickIntervalMs = DEFAULT_TICK_INTERVAL_MS,
+    ): Promise<boolean> => {
       if (isStartingRef.current || isBackendRunningRef.current) {
         return false;
       }
@@ -336,7 +408,10 @@ export function useSimulationResults(
       streamManagerRef.current?.disconnect();
 
       try {
-        await startSimulation(targetConfig, { baseUrl: backendBaseUrl });
+        await startSimulation(targetConfig, {
+          baseUrl: backendBaseUrl,
+          tickIntervalMs,
+        });
 
         let loadedMap: MapDefinition;
         try {
@@ -356,7 +431,20 @@ export function useSimulationResults(
         const descriptor = resolveMapDescriptor(targetConfig.Map);
         const scenarioLabel = resolveScenarioLabel(targetConfig, targetPresetId);
 
+        const initialInfoBoardMode: ActiveInfoBoardMode =
+          targetConfig.InfoBoard.Mode === 'delayed' ||
+          targetConfig.InfoBoard.Mode === 'noisy' ||
+          targetConfig.InfoBoard.Mode === 'relayed'
+            ? targetConfig.InfoBoard.Mode
+            : 'perfect';
+
         isBackendRunningRef.current = true;
+        isCompletedRef.current = false;
+        isUpdatingSpeedRef.current = false;
+        isUpdatingInfoBoardRef.current = false;
+        isSpawningCarRef.current = false;
+        isMutatingSelectionRef.current = false;
+        activeRunIdRef.current = runId;
         setSession({
           activeRun: {
             runId,
@@ -364,12 +452,20 @@ export function useSimulationResults(
             mapTitle: descriptor.title,
             mapAttribution: descriptor.attribution,
             scenarioLabel,
+            infoBoardConfig: { ...targetConfig.InfoBoard },
           },
           history: resetSimulationHistory(runId, 'backend', null),
           streamStatus: 'connecting',
           streamError: null,
           streamClosedUnexpectedly: false,
           isBackendRunning: true,
+          engineTickIntervalMs: tickIntervalMs,
+          isUpdatingSpeed: false,
+          infoBoardMode: initialInfoBoardMode,
+          isUpdatingInfoBoard: false,
+          isSpawningCar: false,
+          isMutatingSelection: false,
+          controlError: null,
           invalidMessageCount: 0,
           lastInvalidMessageError: null,
         });
@@ -393,6 +489,242 @@ export function useSimulationResults(
       }
     },
     [backendBaseUrl, attachStream],
+  );
+
+  const changeEngineSpeed = useCallback(
+    async (nextIntervalMs: EngineTickIntervalMs): Promise<boolean> => {
+      if (!isBackendRunningRef.current || isUpdatingSpeedRef.current) {
+        return false;
+      }
+
+      const requestRunId = activeRunIdRef.current;
+      isUpdatingSpeedRef.current = true;
+      setSession((prev) => ({
+        ...prev,
+        isUpdatingSpeed: true,
+        controlError: null,
+      }));
+
+      try {
+        const res = await updateSimulationSpeed(nextIntervalMs, {
+          baseUrl: backendBaseUrl,
+        });
+        setSession((prev) =>
+          prev.history.runId === requestRunId
+            ? {
+                ...prev,
+                engineTickIntervalMs:
+                  res.tickIntervalMs as EngineTickIntervalMs,
+                isUpdatingSpeed: false,
+              }
+            : prev,
+        );
+        return true;
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : 'Impossible de modifier la vitesse du moteur.';
+        setSession((prev) => {
+          if (prev.history.runId !== requestRunId) {
+            return prev;
+          }
+          if (prev.history.isCompleted) {
+            return { ...prev, isUpdatingSpeed: false };
+          }
+          return {
+            ...prev,
+            isUpdatingSpeed: false,
+            controlError: msg,
+          };
+        });
+        return false;
+      } finally {
+        if (activeRunIdRef.current === requestRunId) {
+          isUpdatingSpeedRef.current = false;
+        }
+      }
+    },
+    [backendBaseUrl],
+  );
+
+  const changeInfoBoardMode = useCallback(
+    async (mode: ActiveInfoBoardMode): Promise<boolean> => {
+      if (!isBackendRunningRef.current || isUpdatingInfoBoardRef.current) {
+        return false;
+      }
+
+      const requestRunId = activeRunIdRef.current;
+      isUpdatingInfoBoardRef.current = true;
+      setSession((prev) => ({
+        ...prev,
+        isUpdatingInfoBoard: true,
+        controlError: null,
+      }));
+
+      try {
+        const res = await updateInfoBoardMode(mode, {
+          baseUrl: backendBaseUrl,
+        });
+        setSession((prev) =>
+          prev.history.runId === requestRunId
+            ? {
+                ...prev,
+                infoBoardMode: res.mode,
+                isUpdatingInfoBoard: false,
+              }
+            : prev,
+        );
+        return true;
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : 'Impossible de modifier le mode du tableau d’information.';
+        setSession((prev) => {
+          if (prev.history.runId !== requestRunId) {
+            return prev;
+          }
+          if (prev.history.isCompleted) {
+            return { ...prev, isUpdatingInfoBoard: false };
+          }
+          return {
+            ...prev,
+            isUpdatingInfoBoard: false,
+            controlError: msg,
+          };
+        });
+        return false;
+      } finally {
+        if (activeRunIdRef.current === requestRunId) {
+          isUpdatingInfoBoardRef.current = false;
+        }
+      }
+    },
+    [backendBaseUrl],
+  );
+
+  const addCar = useCallback(async (): Promise<boolean> => {
+    if (!isBackendRunningRef.current || isSpawningCarRef.current) {
+      return false;
+    }
+
+    const requestRunId = activeRunIdRef.current;
+    isSpawningCarRef.current = true;
+    setSession((prev) => ({
+      ...prev,
+      isSpawningCar: true,
+      controlError: null,
+    }));
+
+    try {
+      await spawnSimulationCar({ baseUrl: backendBaseUrl });
+      setSession((prev) =>
+        prev.history.runId === requestRunId
+          ? { ...prev, isSpawningCar: false }
+          : prev,
+      );
+      return true;
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Impossible d’ajouter un véhicule.';
+      setSession((prev) => {
+        if (prev.history.runId !== requestRunId) {
+          return prev;
+        }
+        if (prev.history.isCompleted) {
+          return { ...prev, isSpawningCar: false };
+        }
+        return { ...prev, isSpawningCar: false, controlError: msg };
+      });
+      return false;
+    } finally {
+      if (activeRunIdRef.current === requestRunId) {
+        isSpawningCarRef.current = false;
+      }
+    }
+  }, [backendBaseUrl]);
+
+  const runSelectionCommand = useCallback(
+    async (
+      command: () => Promise<unknown>,
+      fallbackError: string,
+    ): Promise<boolean> => {
+      if (!isBackendRunningRef.current || isMutatingSelectionRef.current) {
+        return false;
+      }
+
+      const requestRunId = activeRunIdRef.current;
+      isMutatingSelectionRef.current = true;
+      setSession((prev) => ({
+        ...prev,
+        isMutatingSelection: true,
+        controlError: null,
+      }));
+
+      try {
+        await command();
+        setSession((prev) =>
+          prev.history.runId === requestRunId
+            ? { ...prev, isMutatingSelection: false }
+            : prev,
+        );
+        return true;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : fallbackError;
+        setSession((prev) => {
+          if (prev.history.runId !== requestRunId) {
+            return prev;
+          }
+          if (prev.history.isCompleted) {
+            return { ...prev, isMutatingSelection: false };
+          }
+          return { ...prev, isMutatingSelection: false, controlError: msg };
+        });
+        return false;
+      } finally {
+        if (activeRunIdRef.current === requestRunId) {
+          isMutatingSelectionRef.current = false;
+        }
+      }
+    },
+    [],
+  );
+
+  const removeCar = useCallback(
+    (carId: string): Promise<boolean> =>
+      runSelectionCommand(
+        () => removeSimulationCar(carId, { baseUrl: backendBaseUrl }),
+        'Impossible de supprimer le véhicule.',
+      ),
+    [backendBaseUrl, runSelectionCommand],
+  );
+
+  const changeStationBreakdown = useCallback(
+    (stationId: string, broken: boolean): Promise<boolean> =>
+      runSelectionCommand(
+        () => setStationBreakdown(stationId, broken, { baseUrl: backendBaseUrl }),
+        'Impossible de modifier l’état de panne de la station.',
+      ),
+    [backendBaseUrl, runSelectionCommand],
+  );
+
+  const toggleEdge = useCallback(
+    (
+      fromNodeId: string,
+      toNodeId: string,
+      disabled: boolean,
+    ): Promise<boolean> =>
+      runSelectionCommand(
+        () =>
+          toggleSimulationEdge(fromNodeId, toNodeId, disabled, {
+            baseUrl: backendBaseUrl,
+          }),
+        'Impossible de modifier l’état de la voie.',
+      ),
+    [backendBaseUrl, runSelectionCommand],
   );
 
   const reconnectStream = useCallback(() => {
@@ -478,8 +810,11 @@ export function useSimulationResults(
     [],
   );
 
-  // Contrôles de visualisation locale uniquement (jamais d'action distante sur le moteur)
+  // Contrôles de visualisation locale uniquement (actifs uniquement après la fin de la simulation)
   const play = useCallback(() => {
+    if (isBackendRunningRef.current || !isCompletedRef.current) {
+      return;
+    }
     setSession((prev) => {
       const count = prev.history.entries.length;
       if (count <= 1) {
@@ -502,11 +837,17 @@ export function useSimulationResults(
   }, []);
 
   const stepNext = useCallback(() => {
+    if (isBackendRunningRef.current || !isCompletedRef.current) {
+      return;
+    }
     setVisualPlaying(false);
     updateHistory(stepHistoryNext);
   }, [updateHistory]);
 
   const reset = useCallback(() => {
+    if (isBackendRunningRef.current || !isCompletedRef.current) {
+      return;
+    }
     setVisualPlaying(false);
     updateHistory((history) => selectHistoryIndex(history, 0));
   }, [updateHistory]);
@@ -517,6 +858,9 @@ export function useSimulationResults(
 
   const selectTick = useCallback(
     (tick: number) => {
+      if (isBackendRunningRef.current || !isCompletedRef.current) {
+        return;
+      }
       setVisualPlaying(false);
       updateHistory((history) => selectHistoryTick(history, tick));
     },
@@ -525,6 +869,9 @@ export function useSimulationResults(
 
   const selectIndex = useCallback(
     (index: number) => {
+      if (isBackendRunningRef.current || !isCompletedRef.current) {
+        return;
+      }
       setVisualPlaying(false);
       updateHistory((history) => selectHistoryIndex(history, index));
     },
@@ -532,11 +879,17 @@ export function useSimulationResults(
   );
 
   const stepHistoryPrev = useCallback(() => {
+    if (isBackendRunningRef.current || !isCompletedRef.current) {
+      return;
+    }
     setVisualPlaying(false);
     updateHistory(stepHistoryPrevious);
   }, [updateHistory]);
 
   const stepHistoryForward = useCallback(() => {
+    if (isBackendRunningRef.current || !isCompletedRef.current) {
+      return;
+    }
     setVisualPlaying(false);
     updateHistory(stepHistoryNext);
   }, [updateHistory]);
@@ -571,6 +924,13 @@ export function useSimulationResults(
     isStarting,
     isBackendRunning: session.isBackendRunning,
     startError,
+    engineTickIntervalMs: session.engineTickIntervalMs,
+    isUpdatingSpeed: session.isUpdatingSpeed,
+    infoBoardMode: session.infoBoardMode,
+    isUpdatingInfoBoard: session.isUpdatingInfoBoard,
+    isSpawningCar: session.isSpawningCar,
+    isMutatingSelection: session.isMutatingSelection,
+    controlError: session.controlError,
     streamStatus: session.streamStatus,
     streamError: session.streamError,
     streamClosedUnexpectedly: session.streamClosedUnexpectedly,
@@ -611,6 +971,12 @@ export function useSimulationResults(
     followLatest,
 
     launchSimulation,
+    changeEngineSpeed,
+    changeInfoBoardMode,
+    addCar,
+    removeCar,
+    changeStationBreakdown,
+    toggleEdge,
     reconnectStream,
     clearStartError,
     connectBackendStream,

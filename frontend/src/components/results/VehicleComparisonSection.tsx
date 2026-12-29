@@ -11,6 +11,7 @@ import {
 
 interface VehicleComparisonSectionProps {
   cars: readonly StatistiquesVoiture[] | null;
+  removedCarIds?: ReadonlySet<string>;
   selectedCarId?: string | null;
   onSelectCar?: (carId: string) => void;
 }
@@ -32,6 +33,7 @@ const CAR_COLUMNS: readonly {
 
 export function VehicleComparisonSection({
   cars,
+  removedCarIds,
   selectedCarId = null,
   onSelectCar,
 }: VehicleComparisonSectionProps) {
@@ -148,6 +150,9 @@ export function VehicleComparisonSection({
                         </button>
                       ) : (
                         car.ID
+                      )}
+                      {removedCarIds?.has(car.ID) && (
+                        <span className="car-removed-tag">Retiré</span>
                       )}
                     </td>
                     <td className="col-num">

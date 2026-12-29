@@ -19,6 +19,11 @@ import (
 
 // InitialiserSimulation construit le moteur et ses agents à partir de la configuration.
 func InitialiserSimulation(id string, cfg *config.Config) (*simulation.Simu, error) {
+	simu, _, err := initialiserSimulation(id, cfg)
+	return simu, err
+}
+
+func initialiserSimulation(id string, cfg *config.Config) (*simulation.Simu, func(types.CarID) agent.Agent, error) {
 	rng := rand.New(rand.NewSource(cfg.Seed))
 
 	var carte environment.Map
@@ -28,33 +33,37 @@ func InitialiserSimulation(id string, cfg *config.Config) (*simulation.Simu, err
 	case "compiegne":
 		cm, err := compiegne.NewCompiegneMap(cfg.Map.DataPath, cfg.Map.StationLatLons)
 		if err != nil {
-			return nil, fmt.Errorf("chargement carte Compiègne: %w", err)
+			return nil, nil, fmt.Errorf("chargement carte Compiègne: %w", err)
 		}
 		carte = cm
 	default:
-		return nil, fmt.Errorf("type de carte inconnu: %s", cfg.Map.Type)
+		return nil, nil, fmt.Errorf("type de carte inconnu: %s", cfg.Map.Type)
 	}
 
 	simu := simulation.NewSimu(id, carte)
 	simu.RegisterAgent(agent.NewAgentTest("test", types.AgentTypeTest))
 	strategies := []car.CarStrategy{car.StrategyNearest, car.StrategyCheapest, car.StrategyShortestQueue, car.StrategyCombined}
-	for i := 1; i <= cfg.Cars.Count; i++ {
+	cfgVoitures := cfg.Cars
+	creerVoiture := func(carID types.CarID) agent.Agent {
 		origine, destination := carte.RandomOriginDestination(rng)
 		carRng := rand.New(rand.NewSource(rng.Int63()))
-		batterie := cfg.Cars.InitialBattery
-		if cfg.Cars.InitialBatteryMax > batterie {
-			batterie += carRng.Float64() * (cfg.Cars.InitialBatteryMax - batterie)
+		batterie := cfgVoitures.InitialBattery
+		if cfgVoitures.InitialBatteryMax > batterie {
+			batterie += carRng.Float64() * (cfgVoitures.InitialBatteryMax - batterie)
 		}
-		voiture := car.NewCar(types.CarID(i), origine, destination, batterie, cfg.Cars.MaxBatteryKWh,
-			cfg.Cars.ConsumptionKWhPerKm, cfg.Cars.BatteryThreshold, carte, carRng)
-		if cfg.Cars.Strategy == "" || cfg.Cars.Strategy == "mixte" {
-			voiture.SetStrategy(strategies[(i-1)%len(strategies)])
+		voiture := car.NewCar(carID, origine, destination, batterie, cfgVoitures.MaxBatteryKWh,
+			cfgVoitures.ConsumptionKWhPerKm, cfgVoitures.BatteryThreshold, carte, carRng)
+		if cfgVoitures.Strategy == "" || cfgVoitures.Strategy == "mixte" {
+			voiture.SetStrategy(strategies[(int(carID)-1)%len(strategies)])
 		} else {
-			voiture.SetStrategy(car.CarStrategy(cfg.Cars.Strategy))
+			voiture.SetStrategy(car.CarStrategy(cfgVoitures.Strategy))
 		}
-		voiture.SetSpeed(cfg.Cars.SpeedKmH)
+		voiture.SetSpeed(cfgVoitures.SpeedKmH)
 		voiture.SetRegistry(simu)
-		simu.RegisterAgent(voiture)
+		return voiture
+	}
+	for i := 1; i <= cfg.Cars.Count; i++ {
+		simu.RegisterAgent(creerVoiture(types.CarID(i)))
 	}
 
 	var reseau *powergrid.Grid
@@ -86,5 +95,5 @@ func InitialiserSimulation(id string, cfg *config.Config) (*simulation.Simu, err
 	simu.RegisterAgent(infoboard.New(infoboard.Params{Mode: infoboard.Mode(ib.Mode), DelayTicks: ib.DelayTicks,
 		NoiseQueueStd: ib.NoiseQueueStd, NoisePriceStd: ib.NoisePriceStd, RelayRefreshTicks: ib.RelayRefreshTicks},
 		simu, rand.New(rand.NewSource(rng.Int63()))))
-	return simu, nil
+	return simu, creerVoiture, nil
 }
