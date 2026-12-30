@@ -12,6 +12,7 @@ import {
   fetchSimulationMap,
   getSimulationEventsUrl,
   removeSimulationCar,
+  setSimulationPaused,
   setStationBreakdown,
   spawnSimulationCar,
   startSimulation,
@@ -87,6 +88,8 @@ interface BackendSessionState {
   streamError: string | null;
   streamClosedUnexpectedly: boolean;
   isBackendRunning: boolean;
+  isEnginePaused: boolean;
+  isUpdatingPause: boolean;
   engineTickIntervalMs: EngineTickIntervalMs;
   isUpdatingSpeed: boolean;
   infoBoardMode: ActiveInfoBoardMode;
@@ -111,6 +114,8 @@ export interface SimulationResultsController {
   activeRun: ActiveSimulationRun | null;
   isStarting: boolean;
   isBackendRunning: boolean;
+  isEnginePaused: boolean;
+  isUpdatingPause: boolean;
   startError: string | null;
   engineTickIntervalMs: EngineTickIntervalMs;
   isUpdatingSpeed: boolean;
@@ -168,6 +173,7 @@ export interface SimulationResultsController {
     presetId: PresetId,
     tickIntervalMs?: EngineTickIntervalMs,
   ) => Promise<boolean>;
+  toggleEnginePause: () => Promise<boolean>;
   changeEngineSpeed: (tickIntervalMs: EngineTickIntervalMs) => Promise<boolean>;
   changeInfoBoardMode: (mode: ActiveInfoBoardMode) => Promise<boolean>;
   addCar: () => Promise<boolean>;
@@ -212,6 +218,8 @@ export function useSimulationResults(
     streamError: null,
     streamClosedUnexpectedly: false,
     isBackendRunning: false,
+    isEnginePaused: false,
+    isUpdatingPause: false,
     engineTickIntervalMs: DEFAULT_TICK_INTERVAL_MS,
     isUpdatingSpeed: false,
     infoBoardMode: 'perfect',
@@ -225,6 +233,8 @@ export function useSimulationResults(
 
   const isStartingRef = useRef(false);
   const isBackendRunningRef = useRef(false);
+  const isEnginePausedRef = useRef(false);
+  const isUpdatingPauseRef = useRef(false);
   const isCompletedRef = useRef(false);
   const isUpdatingSpeedRef = useRef(false);
   const isUpdatingInfoBoardRef = useRef(false);
@@ -236,9 +246,15 @@ export function useSimulationResults(
 
   useEffect(() => {
     isBackendRunningRef.current = session.isBackendRunning;
+    isEnginePausedRef.current = session.isEnginePaused;
     isCompletedRef.current = session.history.isCompleted;
     activeRunIdRef.current = session.history.runId;
-  }, [session.isBackendRunning, session.history.isCompleted, session.history.runId]);
+  }, [
+    session.isBackendRunning,
+    session.isEnginePaused,
+    session.history.isCompleted,
+    session.history.runId,
+  ]);
 
   // Fermeture propre de l'EventSource au démontage
   useEffect(() => {
@@ -323,6 +339,8 @@ export function useSimulationResults(
             const completed = nextHistory.isCompleted;
             if (completed) {
               isBackendRunningRef.current = false;
+              isEnginePausedRef.current = false;
+              isUpdatingPauseRef.current = false;
               isCompletedRef.current = true;
               isUpdatingSpeedRef.current = false;
               isUpdatingInfoBoardRef.current = false;
@@ -334,6 +352,8 @@ export function useSimulationResults(
               streamError: null,
               streamClosedUnexpectedly: false,
               isBackendRunning: completed ? false : prev.isBackendRunning,
+              isEnginePaused: completed ? false : prev.isEnginePaused,
+              isUpdatingPause: completed ? false : prev.isUpdatingPause,
               isUpdatingSpeed: completed ? false : prev.isUpdatingSpeed,
               isUpdatingInfoBoard: completed ? false : prev.isUpdatingInfoBoard,
               isSpawningCar: completed ? false : prev.isSpawningCar,
@@ -439,6 +459,8 @@ export function useSimulationResults(
             : 'perfect';
 
         isBackendRunningRef.current = true;
+        isEnginePausedRef.current = false;
+        isUpdatingPauseRef.current = false;
         isCompletedRef.current = false;
         isUpdatingSpeedRef.current = false;
         isUpdatingInfoBoardRef.current = false;
@@ -459,6 +481,8 @@ export function useSimulationResults(
           streamError: null,
           streamClosedUnexpectedly: false,
           isBackendRunning: true,
+          isEnginePaused: false,
+          isUpdatingPause: false,
           engineTickIntervalMs: tickIntervalMs,
           isUpdatingSpeed: false,
           infoBoardMode: initialInfoBoardMode,
@@ -490,6 +514,63 @@ export function useSimulationResults(
     },
     [backendBaseUrl, attachStream],
   );
+
+  const toggleEnginePause = useCallback(async (): Promise<boolean> => {
+    if (!isBackendRunningRef.current || isUpdatingPauseRef.current) {
+      return false;
+    }
+
+    const requestRunId = activeRunIdRef.current;
+    const nextPaused = !isEnginePausedRef.current;
+    isUpdatingPauseRef.current = true;
+    setSession((prev) => ({
+      ...prev,
+      isUpdatingPause: true,
+      controlError: null,
+    }));
+
+    try {
+      const res = await setSimulationPaused(nextPaused, {
+        baseUrl: backendBaseUrl,
+      });
+      if (activeRunIdRef.current === requestRunId && !isCompletedRef.current) {
+        isEnginePausedRef.current = res.paused;
+      }
+      setSession((prev) =>
+        prev.history.runId === requestRunId
+          ? {
+              ...prev,
+              isEnginePaused: prev.history.isCompleted ? false : res.paused,
+              isUpdatingPause: false,
+            }
+          : prev,
+      );
+      return true;
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Impossible de modifier l’état de pause de la simulation.';
+      setSession((prev) => {
+        if (prev.history.runId !== requestRunId) {
+          return prev;
+        }
+        if (prev.history.isCompleted) {
+          return { ...prev, isUpdatingPause: false };
+        }
+        return {
+          ...prev,
+          isUpdatingPause: false,
+          controlError: msg,
+        };
+      });
+      return false;
+    } finally {
+      if (activeRunIdRef.current === requestRunId) {
+        isUpdatingPauseRef.current = false;
+      }
+    }
+  }, [backendBaseUrl]);
 
   const changeEngineSpeed = useCallback(
     async (nextIntervalMs: EngineTickIntervalMs): Promise<boolean> => {
@@ -923,6 +1004,8 @@ export function useSimulationResults(
     activeRun: session.activeRun,
     isStarting,
     isBackendRunning: session.isBackendRunning,
+    isEnginePaused: session.isEnginePaused,
+    isUpdatingPause: session.isUpdatingPause,
     startError,
     engineTickIntervalMs: session.engineTickIntervalMs,
     isUpdatingSpeed: session.isUpdatingSpeed,
@@ -971,6 +1054,7 @@ export function useSimulationResults(
     followLatest,
 
     launchSimulation,
+    toggleEnginePause,
     changeEngineSpeed,
     changeInfoBoardMode,
     addCar,

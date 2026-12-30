@@ -1,6 +1,7 @@
 /**
  * Client HTTP minimal pour les endpoints du backend Go :
  * - POST   /api/simulation                        : démarre une simulation (config.Config + tickIntervalMs optionnel)
+ * - POST   /api/simulation/pause                  : met en pause ou reprend la simulation
  * - POST   /api/simulation/speed                  : modifie l'intervalle entre ticks
  * - POST   /api/simulation/infoboard              : modifie le mode de l'InfoBoard
  * - POST   /api/simulation/cars                   : ajoute un véhicule
@@ -226,6 +227,48 @@ export async function startSimulation(
   } catch {
     return { status: 'started' };
   }
+}
+
+/**
+ * Met en pause ou reprend la simulation en cours (POST /api/simulation/pause).
+ */
+export async function setSimulationPaused(
+  paused: boolean,
+  options?: BackendApiOptions,
+): Promise<{ paused: boolean }> {
+  const response = await sendBackendRequest(
+    '/api/simulation/pause',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ paused }),
+    },
+    'Impossible de modifier l’état de pause de la simulation',
+    options,
+  );
+
+  if (response.status !== 200) {
+    throw new BackendApiError(
+      `Réponse inattendue du backend (HTTP ${response.status}, attendu 200).`,
+      response.status,
+    );
+  }
+  let body: unknown;
+  try {
+    body = await response.json();
+  } catch {
+    throw new BackendApiError(
+      'Réponse invalide lors de la modification de la pause (JSON illisible).',
+      response.status,
+    );
+  }
+  if (!isRecord(body) || typeof body.paused !== 'boolean') {
+    throw new BackendApiError(
+      'Format de réponse invalide lors de la modification de la pause.',
+      response.status,
+    );
+  }
+  return { paused: body.paused };
 }
 
 /**

@@ -63,6 +63,7 @@ Depuis le répertoire `frontend/` :
 
 ### Contrôles en temps réel pendant la simulation
 
+- **Pause / Reprendre** : bouton dans la barre d'outils permettant de mettre en pause ou reprendre l'exécution du moteur (`POST /api/simulation/pause`). L'état local n'est mis à jour qu'après confirmation HTTP `200` du backend et est réinitialisé au démarrage de chaque nouvelle simulation. Ce contrôle agit sur le moteur et est distinct de la lecture locale (**Lire / Pause**) disponible après la fin de la simulation.
 - **Vitesse du moteur** : sélecteur dans la barre d'outils (`1000`, `500`, `250`, `100`, `50`, `0 ms`).
 - **Tableau d'information (`InfoBoard`)** : sélecteur de mode (`perfect`, `delayed`, `noisy`, `relayed`). Les paramètres internes (`DelayTicks`, `NoiseQueueStd`, `NoisePriceStd`, `RelayRefreshTicks`) restent ceux définis au lancement ; un avertissement informatif s'affiche si `delayed` est sélectionné avec un délai initial de `0` tick ou si `noisy` est sélectionné avec des paramètres de bruit nuls.
 - **Ajout de véhicule** : bouton **Ajouter un véhicule** dans la barre d'outils (ajoute un véhicule par clic en réutilisant intégralement la configuration initiale de la simulation).
@@ -78,17 +79,18 @@ Depuis le répertoire `frontend/` :
 
 ## Contrat HTTP / SSE
 
-Le frontend s'appuie sur les neuf routes exposées par `backend/serveur.go` :
+Le frontend s'appuie sur les dix routes exposées par `backend/serveur.go` :
 
 1. **`POST /api/simulation`** *(paramètre optionnel `?tickIntervalMs=0..1000`, défaut `250`)* : envoie `config.Config` en JSON PascalCase (`DisallowUnknownFields`) et démarre une simulation (`202 Accepted`, `{"status":"started"}`).
-2. **`POST /api/simulation/speed`** : modifie l'intervalle réel entre ticks (`{"tickIntervalMs": 250}` -> `200 OK`, `{"tickIntervalMs": 250}`).
-3. **`POST /api/simulation/infoboard`** : modifie le mode du tableau d'information (`{"mode": "delayed"}` -> `200 OK`, `{"mode": "delayed"}`).
-4. **`POST /api/simulation/cars`** : ajoute un véhicule selon la configuration initiale (`202 Accepted`, `{"status":"queued"}`).
-5. **`DELETE /api/simulation/cars/{id}`** : demande la suppression d'un véhicule (`202 Accepted`, `{"status":"queued"}`).
-6. **`POST /api/simulation/stations/{id}/breakdown`** : met en panne ou répare une station (`{"broken": true}` -> `202 Accepted`, `{"status":"queued"}`). `broken: true` met la station en panne ; `broken: false` la répare.
-7. **`POST /api/simulation/edges`** : coupe ou rétablit une arête de façon bidirectionnelle (`{"fromNodeId": "node-0", "toNodeId": "node-1", "disabled": true}` -> `202 Accepted`, `{"status":"queued"}`). `disabled: true` coupe la voie ; `disabled: false` la rétablit.
-8. **`GET /api/map`** : retourne la `MapDefinition` réelle en JSON camelCase (`version`, `nodes`, `edges`).
-9. **`GET /api/events`** : flux SSE standard (`text/event-stream`, événement `message`) émettant les `ResultatBackend` (`Snapshot` camelCase + 4 blocs statistiques PascalCase). Le flux se ferme à réception du statut `completed`. En cas de reconnexion sur la même exécution, l'historique est retransmis et dédupliqué par tick dans `src/utils/simulationHistory.ts`.
+2. **`POST /api/simulation/pause`** : met en pause ou reprend le moteur (`{"paused": true}` ou `{"paused": false}` -> `200 OK`, `{"paused": true|false}`).
+3. **`POST /api/simulation/speed`** : modifie l'intervalle réel entre ticks (`{"tickIntervalMs": 250}` -> `200 OK`, `{"tickIntervalMs": 250}`).
+4. **`POST /api/simulation/infoboard`** : modifie le mode du tableau d'information (`{"mode": "delayed"}` -> `200 OK`, `{"mode": "delayed"}`).
+5. **`POST /api/simulation/cars`** : ajoute un véhicule selon la configuration initiale (`202 Accepted`, `{"status":"queued"}`).
+6. **`DELETE /api/simulation/cars/{id}`** : demande la suppression d'un véhicule (`202 Accepted`, `{"status":"queued"}`).
+7. **`POST /api/simulation/stations/{id}/breakdown`** : met en panne ou répare une station (`{"broken": true}` -> `202 Accepted`, `{"status":"queued"}`). `broken: true` met la station en panne ; `broken: false` la répare.
+8. **`POST /api/simulation/edges`** : coupe ou rétablit une arête de façon bidirectionnelle (`{"fromNodeId": "node-0", "toNodeId": "node-1", "disabled": true}` -> `202 Accepted`, `{"status":"queued"}`). `disabled: true` coupe la voie ; `disabled: false` la rétablit.
+9. **`GET /api/map`** : retourne la `MapDefinition` réelle en JSON camelCase (`version`, `nodes`, `edges`).
+10. **`GET /api/events`** : flux SSE standard (`text/event-stream`, événement `message`) émettant les `ResultatBackend` (`Snapshot` camelCase + 4 blocs statistiques PascalCase). Le flux se ferme à réception du statut `completed`. En cas de reconnexion sur la même exécution, l'historique est retransmis et dédupliqué par tick dans `src/utils/simulationHistory.ts`.
 
 Les opérations asynchrones (`202 Accepted`, `{"status":"queued"}`) sont mises en file côté moteur ; l'interface reflète uniquement l'état effectif confirmé par les snapshots SSE suivants. Toutes les routes de contrôle retournent `409 Conflict` une fois la simulation terminée.
 
@@ -96,7 +98,7 @@ Les opérations asynchrones (`202 Accepted`, `{"status":"queued"}`) sont mises e
 
 - **Suppression d'un véhicule en file d'attente ou en charge** : le frontend désactive le bouton et le backend rejette la requête (`409 Conflict`) en s'appuyant sur le dernier snapshot reçu. Comme l'état d'un véhicule peut évoluer entre cette vérification et l'application de la commande au tick suivant, la protection définitive dépend du moteur (`cmdRemoveCar.apply` dans `simulation/simulator.go`).
 - **Canal de commandes du moteur (`simu.commands`)** : le canal de commandes du moteur a une capacité de 64 éléments et les appels `SpawnCar`, `RemoveCar` et `ToggleEdge` effectuent un envoi bloquant ; un afflux massif de commandes alors que le moteur est ralenti ou en fin d'exécution peut bloquer la requête correspondante.
-- **Absence de pause/reprise du moteur** : le moteur ne propose pas de commande de pause distante ; les contrôles **Lire / Pause** agissent uniquement sur la visualisation locale après la fin de la simulation.
+- **Synchronisation de l'état de pause** : l'état `paused` n'est pas encore transmis dans les snapshots SSE ; le frontend conserve un état local mis à jour uniquement après confirmation HTTP `200` de `POST /api/simulation/pause` et réinitialisé à chaque nouvelle simulation. Les contrôles **Lire / Pause** de l'historique agissent uniquement sur la visualisation locale après la fin de la simulation.
 - **Double émission du dernier tick** : le dernier tick est émis en `running` puis en `completed` ; le backend et l'historique frontend dédupliquent ce tick pour éviter toute double comptabilisation.
 - **`TempsMoyenAttente` vs `TempsTotalAttente`** : `TempsMoyenAttente` porte sur les attentes terminées aux stations (`sum(TotalWaitingMin) / sum(CompletedWaits)`), tandis que `TempsTotalAttente` cumule les temps d'attente de l'ensemble des véhicules ayant participé à la simulation.
 
@@ -140,7 +142,7 @@ frontend/
     │   ├── ConfigurationPage.tsx # Page Configuration (formulaire complet, vitesse initiale et validation locale)
     │   └── ResultsPage.tsx       # Page Résultats (résumé, graphiques SVG statiques, tableaux et évolution individuelle)
     ├── services/
-    │   ├── simulationApi.ts      # Client HTTP Fetch pour les 8 routes REST et l'URL SSE
+    │   ├── simulationApi.ts      # Client HTTP Fetch pour les 9 routes REST et l'URL SSE
     │   ├── simulationApi.test.ts # Tests du client HTTP, validation des réponses et gestion des erreurs
     │   └── simulationStream.ts   # Service SSE EventSource (validation JSON ResultatBackend et disabledEdges)
     ├── utils/

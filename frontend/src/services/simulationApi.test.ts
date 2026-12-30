@@ -11,6 +11,7 @@ import {
   getBackendBaseUrl,
   getSimulationEventsUrl,
   removeSimulationCar,
+  setSimulationPaused,
   setStationBreakdown,
   spawnSimulationCar,
   startSimulation,
@@ -194,6 +195,96 @@ describe('Client HTTP du backend Go (simulationApi)', () => {
         }),
       ).rejects.toBeInstanceOf(BackendApiError);
     }
+  });
+
+  it('envoie POST /api/simulation/pause pour pauser et reprendre, et valide la réponse HTTP 200', async () => {
+    const fetchPause = vi.fn(async () =>
+      new Response(JSON.stringify({ paused: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+
+    const pausedRes = await setSimulationPaused(true, {
+      baseUrl: 'http://localhost:8080',
+      fetchImpl: fetchPause as unknown as typeof fetch,
+    });
+    expect(pausedRes).toEqual({ paused: true });
+    const [pauseUrl, pauseInit] = fetchPause.mock.calls[0] as unknown as [
+      string,
+      RequestInit,
+    ];
+    expect(pauseUrl).toBe('http://localhost:8080/api/simulation/pause');
+    expect(pauseInit.method).toBe('POST');
+    expect(pauseInit.headers).toEqual({ 'Content-Type': 'application/json' });
+    expect(JSON.parse(String(pauseInit.body))).toEqual({ paused: true });
+
+    const fetchResume = vi.fn(async () =>
+      new Response(JSON.stringify({ paused: false }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+
+    const resumedRes = await setSimulationPaused(false, {
+      baseUrl: 'http://localhost:8080',
+      fetchImpl: fetchResume as unknown as typeof fetch,
+    });
+    expect(resumedRes).toEqual({ paused: false });
+    expect(
+      JSON.parse(
+        String(
+          (fetchResume.mock.calls[0] as unknown as [string, RequestInit])[1]
+            .body,
+        ),
+      ),
+    ).toEqual({ paused: false });
+
+    const fetch409 = vi.fn(async () =>
+      new Response(JSON.stringify({ error: 'aucune simulation en cours' }), {
+        status: 409,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    await expect(
+      setSimulationPaused(true, {
+        fetchImpl: fetch409 as unknown as typeof fetch,
+      }),
+    ).rejects.toMatchObject({
+      status: 409,
+      message: 'aucune simulation en cours',
+    });
+
+    const fetch202 = vi.fn(async () =>
+      new Response(JSON.stringify({ paused: true }), {
+        status: 202,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    await expect(
+      setSimulationPaused(true, {
+        fetchImpl: fetch202 as unknown as typeof fetch,
+      }),
+    ).rejects.toBeInstanceOf(BackendApiError);
+
+    const fetchBadBody = vi.fn(async () =>
+      new Response(JSON.stringify({ paused: 'oui' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    await expect(
+      setSimulationPaused(true, {
+        fetchImpl: fetchBadBody as unknown as typeof fetch,
+      }),
+    ).rejects.toBeInstanceOf(BackendApiError);
+
+    const fetchBadJson = vi.fn(async () => new Response('{', { status: 200 }));
+    await expect(
+      setSimulationPaused(true, {
+        fetchImpl: fetchBadJson as unknown as typeof fetch,
+      }),
+    ).rejects.toBeInstanceOf(BackendApiError);
   });
 
   it('envoie POST /api/simulation/speed et propage les erreurs HTTP', async () => {
