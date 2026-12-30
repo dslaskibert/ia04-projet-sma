@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/dslaskibert/ia04-projet-sma/agent"
+	"github.com/dslaskibert/ia04-projet-sma/agent/car"
 	"github.com/dslaskibert/ia04-projet-sma/agent/powergrid"
 	"github.com/dslaskibert/ia04-projet-sma/api"
 	"github.com/dslaskibert/ia04-projet-sma/environment"
@@ -69,6 +70,9 @@ type Simu struct {
 	// En mode serveur HTTP le backend initialise à 100/500 ms pour que le frontend envoie des commandes entre deux ticks
 	// Délai réel entre deux ticks, stocké en nanosecondes pour un accès atomique.
 	tickIntervalNs atomic.Int64
+
+	// pause depuis l'interface
+	paused atomic.Bool
 }
 
 // Vérification à la compilation que *Simu implémente types.Registry.
@@ -168,6 +172,16 @@ func (simu *Simu) SetTickInterval(d time.Duration) {
 	simu.tickIntervalNs.Store(int64(d))
 }
 
+// Pour mettre la simu en pause ou la relancer
+func (simu *Simu) SetPaused(p bool) {
+	simu.paused.Store(p)
+}
+
+// indiquer que la simu est en pause
+func (simu *Simu) Paused() bool {
+	return simu.paused.Load()
+}
+
 // branche le réseau électrique
 func (simu *Simu) SetPowerGrid(g *powergrid.Grid) {
 	simu.grid = g
@@ -183,18 +197,27 @@ func (simu *Simu) MapDefinition() api.MapDefinition {
 // la voiture est ajoutée au prochain intervalle entre-tick, le moteur attribue lui-même l'ID et le passe à la factory
 // la factory reçoit l'ID, construit la voiture (position, batterie, stratégie, rng propre) et la renvoie
 func (simu *Simu) SpawnCar(factory func(id types.CarID) agent.Agent) {
-	simu.commands <- &cmdSpawnCar{factory: factory}
+	simu.envoyer(&cmdSpawnCar{factory: factory})
 }
 
 // retirer la voiture d'ID donné, le ctx de l'agent est annulé pour que sa goroutine se termine proprement
 func (simu *Simu) RemoveCar(id types.CarID) {
-	simu.commands <- &cmdRemoveCar{id: id}
+	simu.envoyer(&cmdRemoveCar{id: id})
 }
 
 // Couper / rétablir une arête de la carte en cours de simu
 // Appliqué entre deux ticks comme SpawnCar
 func (simu *Simu) ToggleEdge(from, to types.NodeID, disabled bool) {
-	simu.commands <- &cmdToggleEdge{from: from, to: to, disabled: disabled}
+	simu.envoyer(&cmdToggleEdge{from: from, to: to, disabled: disabled})
+}
+
+// pour déposer une commande sans bloquer
+func (simu *Simu) envoyer(cmd Command) {
+	select {
+	case simu.commands <- cmd:
+	default:
+		fmt.Println("[simu] file de commandes pleine, commande ignorée")
+	}
 }
 
 // pour ajouter une voiture en direct entre deux ticks.
@@ -251,7 +274,14 @@ func (c *cmdRemoveCar) apply(simu *Simu) {
 
 	slot := simu.agents[idx]
 
-	// TODO notifier les stations si la voiture est en file ou en charge
+	// refuse de retirer une voiture en file ou en charge
+	if v, ok := slot.agent.(interface{ Snapshot() car.CarView }); ok {
+		statut := carViewToAPI(v.Snapshot()).Status
+		if statut == api.CarQueued || statut == api.CarCharging {
+			fmt.Printf("[simu] voiture ID %d en file ou en charge, retrait refusé\n", c.id)
+			return
+		}
+	}
 
 	// signale à l'agent qu'il doit s'arrêter via son ctx propre
 	if slot.stopCancel != nil {
@@ -342,6 +372,18 @@ func (simu *Simu) Run(ctx context.Context, maxTicks int) {
 			simu.observer(snap)
 		}
 		simu.publishSnapshot(snap)
+
+		// on fige sur l'état qu'on vient de publier et les commandes dont prises en compte
+		for simu.paused.Load() {
+			simu.drainCommands()
+			select {
+			case <-time.After(100 * time.Millisecond):
+			case <-ctx.Done():
+				fmt.Println("Log: Simulation interrompue par le contexte")
+				close(simu.snapshots)
+				return
+			}
+		}
 
 		// pause réelle entre deux ticks en mode live s'il reste un tick à faire
 		if interval := time.Duration(simu.tickIntervalNs.Load()); interval > 0 && tick < maxTicks {

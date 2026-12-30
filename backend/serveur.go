@@ -60,6 +60,7 @@ func (s *Serveur) Handler() http.Handler {
 	mux.HandleFunc("POST /api/simulation/edges", s.modifierArete)
 	mux.HandleFunc("GET /api/map", s.envoyerCarte)
 	mux.HandleFunc("GET /api/events", s.envoyerEvenements)
+	mux.HandleFunc("POST /api/simulation/pause", s.modifierPause)
 	return avecCORS(mux)
 }
 
@@ -565,4 +566,37 @@ func repondreJSON(w http.ResponseWriter, statut int, valeur any) {
 
 func repondreErreur(w http.ResponseWriter, statut int, message string) {
 	repondreJSON(w, statut, map[string]string{"error": message})
+}
+
+func (s *Serveur) modifierPause(w http.ResponseWriter, r *http.Request) {
+	var requete struct {
+		Paused *bool `json:"paused"`
+	}
+	decodeur := json.NewDecoder(r.Body)
+	decodeur.DisallowUnknownFields()
+	if err := decodeur.Decode(&requete); err != nil {
+		repondreErreur(w, http.StatusBadRequest, "JSON invalide: "+err.Error())
+		return
+	}
+	var supplement any
+	if err := decodeur.Decode(&supplement); err != io.EOF {
+		repondreErreur(w, http.StatusBadRequest, "JSON invalide: plusieurs valeurs reçues")
+		return
+	}
+	if requete.Paused == nil {
+		repondreErreur(w, http.StatusBadRequest, "paused est requis")
+		return
+	}
+
+	execution := s.simulationCourante()
+	if execution == nil {
+		repondreErreur(w, http.StatusNotFound, "aucune simulation")
+		return
+	}
+	if !execution.estEnCours() {
+		repondreErreur(w, http.StatusConflict, "la simulation est terminée")
+		return
+	}
+	execution.simu.SetPaused(*requete.Paused)
+	repondreJSON(w, http.StatusOK, map[string]bool{"paused": *requete.Paused})
 }
