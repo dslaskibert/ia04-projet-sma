@@ -23,6 +23,7 @@ import (
 const (
 	intervalleTickParDefaut = 250 * time.Millisecond
 	intervalleTickMaxMs     = 1000
+	messageFilePleine       = "file de commandes pleine, réessaie dans un instant"
 )
 
 // Serveur conserve la simulation actuellement accessible au frontend.
@@ -58,9 +59,10 @@ func (s *Serveur) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/simulation/cars/{id}", s.supprimerVoiture)
 	mux.HandleFunc("POST /api/simulation/stations/{id}/breakdown", s.modifierPanneStation)
 	mux.HandleFunc("POST /api/simulation/edges", s.modifierArete)
+	mux.HandleFunc("POST /api/simulation/pause", s.modifierPause)
+	mux.HandleFunc("GET /api/simulation/pause", s.lirePause)
 	mux.HandleFunc("GET /api/map", s.envoyerCarte)
 	mux.HandleFunc("GET /api/events", s.envoyerEvenements)
-	mux.HandleFunc("POST /api/simulation/pause", s.modifierPause)
 	return avecCORS(mux)
 }
 
@@ -227,7 +229,10 @@ func (s *Serveur) ajouterVoiture(w http.ResponseWriter, _ *http.Request) {
 		repondreErreur(w, http.StatusConflict, "la simulation est terminée")
 		return
 	}
-	execution.simu.SpawnCar(execution.creerVoiture)
+	if !execution.simu.SpawnCar(execution.creerVoiture) {
+		repondreErreur(w, http.StatusServiceUnavailable, messageFilePleine)
+		return
+	}
 	repondreJSON(w, http.StatusAccepted, map[string]string{"status": "queued"})
 }
 
@@ -254,12 +259,15 @@ func (s *Serveur) supprimerVoiture(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Vérification basée sur le dernier snapshot reçu : l'état peut évoluer avant le prochain tick,
-	// la protection définitive dépend du moteur.
+	// la protection définitive est faite par le moteur dans cmdRemoveCar.apply
 	if statut == api.CarQueued || statut == api.CarCharging {
 		repondreErreur(w, http.StatusConflict, "impossible de supprimer une voiture en attente ou en charge")
 		return
 	}
-	execution.simu.RemoveCar(carID)
+	if !execution.simu.RemoveCar(carID) {
+		repondreErreur(w, http.StatusServiceUnavailable, messageFilePleine)
+		return
+	}
 	repondreJSON(w, http.StatusAccepted, map[string]string{"status": "queued"})
 }
 
@@ -383,7 +391,10 @@ func (s *Serveur) modifierArete(w http.ResponseWriter, r *http.Request) {
 		repondreErreur(w, http.StatusNotFound, "arête introuvable")
 		return
 	}
-	execution.simu.ToggleEdge(fromID, toID, *requete.Disabled)
+	if !execution.simu.ToggleEdge(fromID, toID, *requete.Disabled) {
+		repondreErreur(w, http.StatusServiceUnavailable, messageFilePleine)
+		return
+	}
 	repondreJSON(w, http.StatusAccepted, map[string]string{"status": "queued"})
 }
 
@@ -397,6 +408,51 @@ func parserIDNoeud(brut string) (types.NodeID, error) {
 		return 0, fmt.Errorf("identifiant de nœud invalide")
 	}
 	return types.NodeID(id), nil
+}
+
+func (s *Serveur) modifierPause(w http.ResponseWriter, r *http.Request) {
+	var requete struct {
+		Paused *bool `json:"paused"`
+	}
+	decodeur := json.NewDecoder(r.Body)
+	decodeur.DisallowUnknownFields()
+	if err := decodeur.Decode(&requete); err != nil {
+		repondreErreur(w, http.StatusBadRequest, "JSON invalide: "+err.Error())
+		return
+	}
+	var supplement any
+	if err := decodeur.Decode(&supplement); err != io.EOF {
+		repondreErreur(w, http.StatusBadRequest, "JSON invalide: plusieurs valeurs reçues")
+		return
+	}
+	if requete.Paused == nil {
+		repondreErreur(w, http.StatusBadRequest, "paused est requis")
+		return
+	}
+
+	execution := s.simulationCourante()
+	if execution == nil {
+		repondreErreur(w, http.StatusNotFound, "aucune simulation")
+		return
+	}
+	if !execution.estEnCours() {
+		repondreErreur(w, http.StatusConflict, "la simulation est terminée")
+		return
+	}
+	execution.simu.SetPaused(*requete.Paused)
+	repondreJSON(w, http.StatusOK, map[string]bool{"paused": *requete.Paused})
+}
+
+// le frontend retrouve la pause après un reload de la page
+func (s *Serveur) lirePause(w http.ResponseWriter, _ *http.Request) {
+	execution := s.simulationCourante()
+	if execution == nil {
+		repondreErreur(w, http.StatusNotFound, "aucune simulation")
+		return
+	}
+	// une simu terminée n'est jamais « en pause », même si le drapeau est resté levé
+	enPause := execution.estEnCours() && execution.simu.Paused()
+	repondreJSON(w, http.StatusOK, map[string]bool{"paused": enPause})
 }
 
 func lireIntervalleInitial(r *http.Request) (time.Duration, error) {
@@ -566,37 +622,4 @@ func repondreJSON(w http.ResponseWriter, statut int, valeur any) {
 
 func repondreErreur(w http.ResponseWriter, statut int, message string) {
 	repondreJSON(w, statut, map[string]string{"error": message})
-}
-
-func (s *Serveur) modifierPause(w http.ResponseWriter, r *http.Request) {
-	var requete struct {
-		Paused *bool `json:"paused"`
-	}
-	decodeur := json.NewDecoder(r.Body)
-	decodeur.DisallowUnknownFields()
-	if err := decodeur.Decode(&requete); err != nil {
-		repondreErreur(w, http.StatusBadRequest, "JSON invalide: "+err.Error())
-		return
-	}
-	var supplement any
-	if err := decodeur.Decode(&supplement); err != io.EOF {
-		repondreErreur(w, http.StatusBadRequest, "JSON invalide: plusieurs valeurs reçues")
-		return
-	}
-	if requete.Paused == nil {
-		repondreErreur(w, http.StatusBadRequest, "paused est requis")
-		return
-	}
-
-	execution := s.simulationCourante()
-	if execution == nil {
-		repondreErreur(w, http.StatusNotFound, "aucune simulation")
-		return
-	}
-	if !execution.estEnCours() {
-		repondreErreur(w, http.StatusConflict, "la simulation est terminée")
-		return
-	}
-	execution.simu.SetPaused(*requete.Paused)
-	repondreJSON(w, http.StatusOK, map[string]bool{"paused": *requete.Paused})
 }

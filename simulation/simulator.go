@@ -196,27 +196,32 @@ func (simu *Simu) MapDefinition() api.MapDefinition {
 // ajouter une voiture en cours de simu
 // la voiture est ajoutée au prochain intervalle entre-tick, le moteur attribue lui-même l'ID et le passe à la factory
 // la factory reçoit l'ID, construit la voiture (position, batterie, stratégie, rng propre) et la renvoie
-func (simu *Simu) SpawnCar(factory func(id types.CarID) agent.Agent) {
-	simu.envoyer(&cmdSpawnCar{factory: factory})
+// Renvoie false si la commande n'a pas pu être déposée (file pleine)
+func (simu *Simu) SpawnCar(factory func(id types.CarID) agent.Agent) bool {
+	return simu.envoyer(&cmdSpawnCar{factory: factory})
 }
 
 // retirer la voiture d'ID donné, le ctx de l'agent est annulé pour que sa goroutine se termine proprement
-func (simu *Simu) RemoveCar(id types.CarID) {
-	simu.envoyer(&cmdRemoveCar{id: id})
+// Renvoie false si la commande n'a pas pu être déposée (file pleine)
+func (simu *Simu) RemoveCar(id types.CarID) bool {
+	return simu.envoyer(&cmdRemoveCar{id: id})
 }
 
 // Couper / rétablir une arête de la carte en cours de simu
 // Appliqué entre deux ticks comme SpawnCar
-func (simu *Simu) ToggleEdge(from, to types.NodeID, disabled bool) {
-	simu.envoyer(&cmdToggleEdge{from: from, to: to, disabled: disabled})
+// Renvoie false si la commande n'a pas pu être déposée (file pleine)
+func (simu *Simu) ToggleEdge(from, to types.NodeID, disabled bool) bool {
+	return simu.envoyer(&cmdToggleEdge{from: from, to: to, disabled: disabled})
 }
 
 // pour déposer une commande sans bloquer
-func (simu *Simu) envoyer(cmd Command) {
+func (simu *Simu) envoyer(cmd Command) bool {
 	select {
 	case simu.commands <- cmd:
+		return true
 	default:
 		fmt.Println("[simu] file de commandes pleine, commande ignorée")
+		return false
 	}
 }
 
@@ -349,6 +354,19 @@ func (simu *Simu) Run(ctx context.Context, maxTicks int) {
 	// Boucle de simulation
 	fmt.Println("Log: Démarrage de la boucle principale de la simulation")
 	for tick := 1; tick <= maxTicks; tick++ {
+		// pause vérifiée au début de chaque tick
+		// commandes appliquées pendant la pause pour que le buffer ne se remplisse pas
+		for simu.paused.Load() {
+			simu.drainCommands()
+			select {
+			case <-time.After(100 * time.Millisecond):
+			case <-ctx.Done():
+				fmt.Println("Log: Simulation interrompue par le contexte")
+				close(simu.snapshots)
+				return
+			}
+		}
+
 		// traiter les commandes en attente avant le tick
 		simu.drainCommands()
 
@@ -372,18 +390,6 @@ func (simu *Simu) Run(ctx context.Context, maxTicks int) {
 			simu.observer(snap)
 		}
 		simu.publishSnapshot(snap)
-
-		// on fige sur l'état qu'on vient de publier et les commandes dont prises en compte
-		for simu.paused.Load() {
-			simu.drainCommands()
-			select {
-			case <-time.After(100 * time.Millisecond):
-			case <-ctx.Done():
-				fmt.Println("Log: Simulation interrompue par le contexte")
-				close(simu.snapshots)
-				return
-			}
-		}
 
 		// pause réelle entre deux ticks en mode live s'il reste un tick à faire
 		if interval := time.Duration(simu.tickIntervalNs.Load()); interval > 0 && tick < maxTicks {
