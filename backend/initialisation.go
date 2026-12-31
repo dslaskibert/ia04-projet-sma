@@ -41,7 +41,6 @@ func initialiserSimulation(id string, cfg *config.Config) (*simulation.Simu, fun
 	}
 
 	simu := simulation.NewSimu(id, carte)
-	simu.RegisterAgent(agent.NewAgentTest("test", types.AgentTypeTest))
 	strategies := []car.CarStrategy{car.StrategyNearest, car.StrategyCheapest, car.StrategyShortestQueue, car.StrategyCombined}
 	cfgVoitures := cfg.Cars
 	creerVoiture := func(carID types.CarID) agent.Agent {
