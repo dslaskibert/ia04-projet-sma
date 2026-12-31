@@ -24,6 +24,9 @@ const INFOBOARD_MODE_OPTIONS: readonly {
 
 interface SimulationToolbarProps {
   isBackendRunning?: boolean;
+  isEnginePaused?: boolean;
+  isUpdatingPause?: boolean;
+  onToggleEnginePause?: () => void;
   engineTickIntervalMs?: EngineTickIntervalMs;
   isUpdatingSpeed?: boolean;
   onEngineSpeedChange?: (tickIntervalMs: EngineTickIntervalMs) => void;
@@ -45,11 +48,14 @@ interface SimulationToolbarProps {
 }
 
 /**
- * Pendant l'exécution : contrôles en temps réel du moteur (vitesse, InfoBoard, ajout de véhicule).
+ * Pendant l'exécution : contrôles en temps réel du moteur (pause/reprise, vitesse, InfoBoard, ajout de véhicule).
  * Après la fin : contrôle uniquement la visualisation locale de l'historique reçu.
  */
 export function SimulationToolbar({
   isBackendRunning = false,
+  isEnginePaused = false,
+  isUpdatingPause = false,
+  onToggleEnginePause,
   engineTickIntervalMs = DEFAULT_TICK_INTERVAL_MS,
   isUpdatingSpeed = false,
   onEngineSpeedChange,
@@ -76,6 +82,20 @@ export function SimulationToolbar({
         role="region"
         aria-label="Contrôles de la simulation en cours"
       >
+        <button
+          type="button"
+          className={isEnginePaused ? 'active' : undefined}
+          disabled={!isBackendRunning || isUpdatingPause}
+          title={
+            isEnginePaused
+              ? 'Reprendre l’exécution de la simulation'
+              : 'Mettre en pause l’exécution de la simulation'
+          }
+          onClick={onToggleEnginePause}
+        >
+          {isEnginePaused ? 'Reprendre' : 'Pause'}
+        </button>
+
         <label className="toolbar-speed">
           <span>Vitesse du moteur</span>
           <select

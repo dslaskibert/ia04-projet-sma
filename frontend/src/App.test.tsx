@@ -187,6 +187,8 @@ describe('Structure visuelle, navigation et configuration', () => {
       },
       isStarting: false,
       isBackendRunning: true,
+      isEnginePaused: false,
+      isUpdatingPause: false,
       startError: null,
       engineTickIntervalMs: 500,
       isUpdatingSpeed: false,
@@ -230,6 +232,7 @@ describe('Structure visuelle, navigation et configuration', () => {
       stepHistoryNext: () => undefined,
       followLatest: () => undefined,
       launchSimulation: async () => true,
+      toggleEnginePause: async () => true,
       changeEngineSpeed: async () => true,
       changeInfoBoardMode: async () => true,
       addCar: async () => true,
@@ -247,6 +250,8 @@ describe('Structure visuelle, navigation et configuration', () => {
     const runningHtml = renderToStaticMarkup(
       <SimulationPage results={baseController} />,
     );
+    expect(runningHtml).toContain('>Pause</button>');
+    expect(runningHtml).not.toContain('>Reprendre</button>');
     expect(runningHtml).toContain('Vitesse du moteur');
     expect(runningHtml).toContain('Tableau d’info');
     expect(runningHtml).toContain('Parfait (perfect)');
@@ -323,16 +328,30 @@ describe('Structure visuelle, navigation et configuration', () => {
     );
     expect(noisyConfiguredHtml).not.toContain('aucune perturbation');
 
-    // Requête en cours et erreur HTTP : sélecteur désactivé et message d'erreur affiché
+    // Simulation en pause : le bouton passe à Reprendre
+    const pausedHtml = renderToStaticMarkup(
+      <SimulationPage
+        results={{
+          ...baseController,
+          isEnginePaused: true,
+        }}
+      />,
+    );
+    expect(pausedHtml).toContain('class="active"');
+    expect(pausedHtml).toContain('>Reprendre</button>');
+
+    // Requête en cours et erreur HTTP : contrôles désactivés et message d'erreur affiché
     const pendingErrorHtml = renderToStaticMarkup(
       <SimulationPage
         results={{
           ...baseController,
+          isUpdatingPause: true,
           isUpdatingSpeed: true,
           controlError: 'la simulation est terminée',
         }}
       />,
     );
+    expect(pendingErrorHtml).toContain('disabled="" title="Mettre en pause l’exécution de la simulation">Pause</button>');
     expect(pendingErrorHtml).toContain('<select disabled=""');
     expect(pendingErrorHtml).toContain('la simulation est terminée');
 
@@ -364,6 +383,8 @@ describe('Structure visuelle, navigation et configuration', () => {
         }}
       />,
     );
+    expect(completedHtml).not.toContain('>Pause</button>');
+    expect(completedHtml).not.toContain('>Reprendre</button>');
     expect(completedHtml).not.toContain('Vitesse du moteur');
     expect(completedHtml).not.toContain('Tableau d’info');
     expect(completedHtml).not.toContain('Ajouter un véhicule');

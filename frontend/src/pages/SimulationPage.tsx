@@ -42,6 +42,8 @@ export function SimulationPage({ results }: SimulationPageProps) {
     activeRun,
     isStarting,
     isBackendRunning,
+    isEnginePaused,
+    isUpdatingPause,
     isCompleted,
     engineTickIntervalMs,
     isUpdatingSpeed,
@@ -76,6 +78,7 @@ export function SimulationPage({ results }: SimulationPageProps) {
     stepHistoryPrev,
     stepHistoryNext,
     followLatest,
+    toggleEnginePause,
     changeEngineSpeed,
     changeInfoBoardMode,
     addCar,
@@ -140,6 +143,9 @@ export function SimulationPage({ results }: SimulationPageProps) {
     <div>
       <SimulationToolbar
         isBackendRunning={isBackendRunning}
+        isEnginePaused={isEnginePaused}
+        isUpdatingPause={isUpdatingPause}
+        onToggleEnginePause={toggleEnginePause}
         engineTickIntervalMs={engineTickIntervalMs}
         isUpdatingSpeed={isUpdatingSpeed}
         onEngineSpeedChange={changeEngineSpeed}
