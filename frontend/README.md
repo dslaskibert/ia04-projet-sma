@@ -69,6 +69,8 @@ Depuis le répertoire `frontend/` :
 - **Ajout de véhicule** : bouton **Ajouter un véhicule** dans la barre d'outils (ajoute un véhicule par clic en réutilisant intégralement la configuration initiale de la simulation).
 - **Suppression de véhicule** : bouton **Supprimer le véhicule** dans l'inspecteur du véhicule sélectionné. L'action est désactivée lorsque le véhicule est en file d'attente (`queued`) ou en charge (`charging`).
 - **Panne et réparation de station** : boutons **Mettre en panne** et **Réparer** dans l'inspecteur de la station sélectionnée, tenant compte de l'état réel de la station et de ses bornes (y compris en cas de panne partielle de bornes).
+- **Déplacement fluide des véhicules** : entre deux ticks, chaque véhicule avance le long de sa route (`route` du snapshot, ou plus court chemin recalculé s'il a changé de trajet). La durée suit la vitesse choisie ; pas d'animation à 0 ms ni lors d'un saut dans l'historique. C'est uniquement de l'affichage : l'image a un tick de retard sur les chiffres du panneau.
+- **Trajet du véhicule sélectionné** : son itinéraire restant est tracé sur la carte jusqu'à sa destination ou sa station. Rien n'est tracé s'il est à l'arrêt.
 - **Coupure et réouverture de voies** : clic direct sur une route de la carte (`GridMap` ou `Compiègne`), puis bouton **Couper la route** ou **Rouvrir la route** dans l'inspecteur. La correspondance des arêtes est bidirectionnelle ; les voies coupées s'affichent en rouge pointillé (légende **Route coupée**) à partir du champ `disabledEdges` des snapshots sans modifier `MapDefinition`. Elles restent sélectionnables et sont également reflétées lors de la relecture de l'historique selon le snapshot consulté.
 
 ### Statistiques et résultats pour une population dynamique
@@ -148,6 +150,7 @@ frontend/
     ├── utils/
     │   ├── agentInspection.ts    # Sélection, résolution (véhicule, station, route) et formatage d'inspection
     │   ├── agentLayout.ts        # Positionnement visuel, associations bornes/files, orientation et hit targets
+    │   ├── carMotion.ts          # Position des véhicules entre deux ticks et trajet restant
     │   ├── agentRenderer.ts      # Rendu Canvas 2D des véhicules et stations (avec survol et sélection)
     │   ├── configPresets.ts      # Scénarios prédéfinis dérivés de configs/*.yaml
     │   ├── configConversions.ts  # Conversions pourcentages <-> fractions

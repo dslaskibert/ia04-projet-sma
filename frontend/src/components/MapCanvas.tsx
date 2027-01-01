@@ -9,7 +9,13 @@ import {
   computeAgentScene,
   findAgentHitAtPoint,
 } from '../utils/agentLayout';
-import { renderAgentsCanvas } from '../utils/agentRenderer';
+import type { AgentHitTarget } from '../utils/agentLayout';
+import { renderAgentsCanvas, renderCarRoute } from '../utils/agentRenderer';
+import {
+  computeCarPaths,
+  computeRemainingRoute,
+  interpolateAgentScene,
+} from '../utils/carMotion';
 import {
   computeBaseScale,
   findEdgeHitAtPoint,
@@ -27,6 +33,8 @@ interface MapCanvasProps {
   onViewportChange?: (viewport: ViewportSize) => void;
   snapshot?: SimulationSnapshot | null;
   previousSnapshot?: SimulationSnapshot | null;
+  /** Durée d'affichage d'un tick, en ms (0 = pas d'animation). */
+  tickDurationMs?: number;
   selectedAgent?: AgentSelection | null;
   onSelectAgent?: (selection: AgentSelection | null) => void;
   ariaLabel?: string;
@@ -47,6 +55,7 @@ export function MapCanvas({
   onViewportChange,
   snapshot = null,
   previousSnapshot = null,
+  tickDurationMs = 0,
   selectedAgent = null,
   onSelectAgent,
   ariaLabel = 'Carte du réseau routier',
@@ -76,7 +85,32 @@ export function MapCanvas({
     );
   }, [indexedMap, snapshot, previousSnapshot, camera, viewport]);
 
-  const hitTargets = agentScene?.hitTargets ?? [];
+  // Animation entre deux ticks : scène de départ et route suivie par chaque véhicule
+  const isAnimated = tickDurationMs > 0;
+  const previousScene = useMemo(
+    () =>
+      isAnimated && agentScene && indexedMap && previousSnapshot
+        ? computeAgentScene(previousSnapshot, null, indexedMap, camera, viewport)
+        : null,
+    [isAnimated, agentScene, indexedMap, previousSnapshot, camera, viewport],
+  );
+  const carPaths = useMemo(
+    () =>
+      isAnimated && indexedMap && snapshot && previousSnapshot
+        ? computeCarPaths(previousSnapshot, snapshot, indexedMap)
+        : null,
+    [isAnimated, indexedMap, snapshot, previousSnapshot],
+  );
+  const shownTickRef = useRef<{ map: IndexedMap | null; tick: number | null }>({
+    map: null,
+    tick: null,
+  });
+  const animationRef = useRef<{ startedAt: number; durationMs: number } | null>(
+    null,
+  );
+  const mapLayerRef = useRef<HTMLCanvasElement | null>(null);
+  // Zones cliquables telles qu'affichées à l'instant, y compris en cours d'animation
+  const hitTargetsRef = useRef<readonly AgentHitTarget[]>([]);
 
   // Refs pour éviter de réattacher l'écouteur wheel à chaque changement de caméra
   const cameraRef = useRef(camera);
@@ -177,16 +211,38 @@ export function MapCanvas({
     return () => canvas.removeEventListener('wheel', handleWheel);
   }, []);
 
-  // Rendu à la demande via requestAnimationFrame :
+  // Une animation démarre seulement quand on passe au tick suivant de la même simulation :
+  // ni au premier tick, ni en reculant, ni en sautant dans l'historique. Le snapshot final
+  // répète le dernier tick : il ne doit pas couper l'animation en cours.
+  useEffect(() => {
+    const tick = snapshot?.simulation.tick ?? null;
+    const shown = shownTickRef.current;
+    if (shown.map === indexedMap && shown.tick === tick) {
+      return;
+    }
+    const isNextTick =
+      shown.map === indexedMap && shown.tick !== null && tick === shown.tick + 1;
+    animationRef.current =
+      isNextTick && tickDurationMs > 0
+        ? { startedAt: performance.now(), durationMs: tickDurationMs }
+        : null;
+    shownTickRef.current = { map: indexedMap, tick };
+  }, [indexedMap, snapshot, tickDurationMs]);
+
+  // Rendu via requestAnimationFrame, une seule fois ou en continu pendant l'animation :
   // 1) géométrie statique (Path2D mis en cache)
-  // 2) couche dynamique des agents (stations puis véhicules) avec survol/sélection
+  // 2) trajet restant du véhicule sélectionné
+  // 3) couche dynamique des agents (stations puis véhicules) avec survol/sélection
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || viewport.width <= 0 || viewport.height <= 0) {
       return;
     }
 
-    const frameId = window.requestAnimationFrame(() => {
+    let frameId = 0;
+    let isMapLayerReady = false;
+
+    const draw = () => {
       const ctx = canvas.getContext('2d');
       if (!ctx) {
         return;
@@ -201,26 +257,95 @@ export function MapCanvas({
         canvas.height = targetHeight;
       }
 
-      if (indexedMap) {
-        renderMapCanvas(ctx, indexedMap, camera, viewport, dpr, {
+      if (!indexedMap) {
+        hitTargetsRef.current = [];
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.fillStyle = '#e1e7d8';
+        ctx.fillRect(0, 0, viewport.width, viewport.height);
+        return;
+      }
+
+      const animation = animationRef.current;
+      const progress =
+        animation && previousScene && carPaths
+          ? Math.min(
+              1,
+              (performance.now() - animation.startedAt) / animation.durationMs,
+            )
+          : 1;
+
+      const drawMap = (target: CanvasRenderingContext2D) =>
+        renderMapCanvas(target, indexedMap, camera, viewport, dpr, {
           disabledEdges: snapshot?.disabledEdges,
           hoveredEdge: hoveredAgent?.kind === 'edge' ? hoveredAgent : null,
           selectedEdge: selectedAgent?.kind === 'edge' ? selectedAgent : null,
         });
 
-        if (agentScene) {
-          renderAgentsCanvas(ctx, agentScene, dpr, {
-            hovered: hoveredAgent,
-            selected: selectedAgent,
-          });
+      if (progress < 1 || isMapLayerReady) {
+        // Pendant l'animation, le fond de carte est dessiné une fois puis recopié
+        const layer = (mapLayerRef.current ??= document.createElement('canvas'));
+        if (!isMapLayerReady) {
+          layer.width = targetWidth;
+          layer.height = targetHeight;
+          const layerCtx = layer.getContext('2d');
+          if (layerCtx) {
+            drawMap(layerCtx);
+          }
+          isMapLayerReady = true;
         }
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.drawImage(layer, 0, 0);
       } else {
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        ctx.fillStyle = '#e1e7d8';
-        ctx.fillRect(0, 0, viewport.width, viewport.height);
+        drawMap(ctx);
       }
-    });
 
+      const scene =
+        agentScene && previousScene && carPaths
+          ? interpolateAgentScene(
+              previousScene,
+              agentScene,
+              carPaths,
+              progress,
+              indexedMap,
+              camera,
+              viewport,
+            )
+          : agentScene;
+      hitTargetsRef.current = scene?.hitTargets ?? [];
+
+      if (scene) {
+        const selectedCar =
+          selectedAgent?.kind === 'car'
+            ? scene.cars.find((item) => item.car.id === selectedAgent.id)
+            : undefined;
+        if (selectedCar) {
+          renderCarRoute(
+            ctx,
+            computeRemainingRoute(
+              selectedCar.car,
+              carPaths?.get(selectedCar.car.id),
+              progress,
+              indexedMap,
+            ),
+            selectedCar.car.status,
+            indexedMap,
+            camera,
+            viewport,
+            dpr,
+          );
+        }
+        renderAgentsCanvas(ctx, scene, dpr, {
+          hovered: hoveredAgent,
+          selected: selectedAgent,
+        });
+      }
+
+      if (progress < 1) {
+        frameId = window.requestAnimationFrame(draw);
+      }
+    };
+
+    frameId = window.requestAnimationFrame(draw);
     return () => window.cancelAnimationFrame(frameId);
   }, [
     indexedMap,
@@ -228,6 +353,8 @@ export function MapCanvas({
     viewport,
     snapshot?.disabledEdges,
     agentScene,
+    previousScene,
+    carPaths,
     hoveredAgent,
     selectedAgent,
   ]);
@@ -302,7 +429,7 @@ export function MapCanvas({
     }
 
     const local = getLocalPoint(event);
-    const hit = findAgentHitAtPoint(hitTargets, local);
+    const hit = findAgentHitAtPoint(hitTargetsRef.current, local);
     let nextHover: AgentSelection | null = hit
       ? { kind: hit.kind, id: hit.id }
       : null;
@@ -346,7 +473,7 @@ export function MapCanvas({
 
     if (!wasDrag && onSelectAgent && snapshot) {
       const local = getLocalPoint(event);
-      const hit = findAgentHitAtPoint(hitTargets, local);
+      const hit = findAgentHitAtPoint(hitTargetsRef.current, local);
       if (hit) {
         onSelectAgent({ kind: hit.kind, id: hit.id });
       } else if (indexedMap?.bounds) {
