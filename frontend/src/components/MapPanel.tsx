@@ -17,6 +17,8 @@ interface MapPanelProps {
   map: MapDefinition | null;
   snapshot?: SimulationSnapshot | null;
   previousSnapshot?: SimulationSnapshot | null;
+  /** Durée d'affichage d'un tick, en ms (0 = pas d'animation). */
+  tickDurationMs?: number;
   selectedAgent?: AgentSelection | null;
   onSelectAgent?: (selection: AgentSelection | null) => void;
   title?: string;
@@ -31,6 +33,7 @@ export function MapPanel({
   map,
   snapshot = null,
   previousSnapshot = null,
+  tickDurationMs = 0,
   selectedAgent = null,
   onSelectAgent,
   title = '',
@@ -94,6 +97,7 @@ export function MapPanel({
         onCameraChange={setCamera}
         snapshot={snapshot}
         previousSnapshot={previousSnapshot}
+        tickDurationMs={tickDurationMs}
         selectedAgent={selectedAgent}
         onSelectAgent={onSelectAgent}
         ariaLabel={`Carte du réseau routier — ${title}`}

@@ -224,6 +224,7 @@ export function SimulationPage({ results }: SimulationPageProps) {
           map={activeRun?.map ?? null}
           snapshot={currentSnapshot}
           previousSnapshot={previousSnapshot}
+          tickDurationMs={isBackendRunning ? engineTickIntervalMs : speedMs}
           selectedAgent={selectedAgent}
           onSelectAgent={setSelectedAgent}
           title={activeRun?.mapTitle ?? ''}

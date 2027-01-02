@@ -7,6 +7,13 @@
 import type { CarStatus, PumpStatus } from '../types';
 import type { AgentSelection } from './agentInspection';
 import type { AgentScene, ResolvedCar, ResolvedStation } from './agentLayout';
+import { computeBaseScale, worldToCanvas } from './mapGeometry';
+import type {
+  CameraState,
+  IndexedMap,
+  ViewportSize,
+  WorldPoint,
+} from './mapGeometry';
 
 export const CAR_STATUS_COLORS: Record<CarStatus, string> = {
   moving: '#3979a5',
@@ -278,6 +285,56 @@ function drawCar(
     ctx.fillText(car.id, 0, labelY + 0.5);
   }
 
+  ctx.restore();
+}
+
+/**
+ * Trace le trajet restant du véhicule sélectionné, avec un repère à l'arrivée.
+ * À appeler avant renderAgentsCanvas pour que les agents restent au-dessus.
+ */
+export function renderCarRoute(
+  ctx: CanvasRenderingContext2D,
+  points: readonly WorldPoint[],
+  status: CarStatus,
+  indexedMap: IndexedMap,
+  camera: CameraState,
+  viewport: ViewportSize,
+  dpr: number = 1,
+): void {
+  if (points.length < 2) {
+    return;
+  }
+  const safeDpr = Number.isFinite(dpr) && dpr > 0 ? dpr : 1;
+  const baseScale = computeBaseScale(indexedMap.bounds, viewport);
+  const screen = points.map((point) =>
+    worldToCanvas(point, camera, baseScale, viewport),
+  );
+  const color = CAR_STATUS_COLORS[status] ?? CAR_STATUS_COLORS.moving;
+
+  ctx.save();
+  ctx.setTransform(safeDpr, 0, 0, safeDpr, 0, 0);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.moveTo(screen[0].x, screen[0].y);
+  for (let i = 1; i < screen.length; i++) {
+    ctx.lineTo(screen[i].x, screen[i].y);
+  }
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 8;
+  ctx.stroke();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 4.5;
+  ctx.stroke();
+
+  const end = screen[screen.length - 1];
+  ctx.beginPath();
+  ctx.arc(end.x, end.y, 7, 0, Math.PI * 2);
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = color;
+  ctx.stroke();
   ctx.restore();
 }
 
